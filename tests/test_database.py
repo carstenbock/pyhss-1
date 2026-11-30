@@ -5,6 +5,7 @@
 import binascii
 import os
 import pprint
+import pytest
 
 from database import (
     APN,
@@ -281,6 +282,33 @@ def test_database(create_test_db):
 
     print("\n\n\n")
     print(database.Generate_JSON_Model_for_Flask(SUBSCRIBER))
+
+
+@pytest.mark.parametrize("rule_imei", ["35693803564380", "356938035643809", "3569380356438012"])
+def test_eir_exact_rule_matches_the_14_digits_of_s13(create_test_db, rule_imei):
+    # The MME sends TAC + SNR without the check digit. A stolen phone is blacklisted
+    # with the number printed on it: were it compared literally, the phone would pass.
+    database = Database(LogTool(config))
+    rule = database.CreateObj(EIR, {"imei": rule_imei, "imsi": "", "regex_mode": 0, "match_response_code": 1})
+    try:
+        assert database.Check_EIR(imei="35693803564380", imsi="567") == 1
+        assert database.Check_EIR(imei="356938035643809", imsi="567") == 1
+        # another device of the same type must not be blocked
+        assert database.Check_EIR(imei="35693803564381", imsi="567") == 2
+        # a prefix of the rule is no device identity
+        assert database.Check_EIR(imei="3569380356438", imsi="567") == 2
+    finally:
+        database.DeleteObj(EIR, rule["eir_id"])
+
+
+def test_eir_exact_rule_with_imsi_binds_only_that_imsi(create_test_db):
+    database = Database(LogTool(config))
+    rule = database.CreateObj(EIR, {"imei": "356938035643809", "imsi": "567", "regex_mode": 0, "match_response_code": 0})
+    try:
+        assert database.Check_EIR(imei="35693803564380", imsi="567") == 0
+        assert database.Check_EIR(imei="35693803564380", imsi="568") == 2
+    finally:
+        database.DeleteObj(EIR, rule["eir_id"])
 
 
 def test_get_subscriber_by_msisdn_with_or_without_plus(create_test_db):

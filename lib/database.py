@@ -3009,7 +3009,15 @@ class Database:
         self.logTool.log(service='Database', level='debug', message="Looking for exact matches", redisClient=self.redisMessaging)
         #Check for exact Matches
         try:
-            results = session.query(EIR).filter_by(imei=str(imei), regex_mode=0)
+            # S13 carries the 14 digits TAC + SNR (TS 23.003 6.2.1). A rule may hold
+            # the 15 digits printed on the device (with check digit) or an IMEISV:
+            # only the first 14 identify the device. Shorter values match literally.
+            imei_condition = EIR.imei == str(imei)
+            if len(str(imei)) >= 14:
+                imei_condition = sqlalchemy.or_(imei_condition, sqlalchemy.and_(
+                    func.length(EIR.imei) >= 14,
+                    func.substr(EIR.imei, 1, 14) == str(imei)[:14]))
+            results = session.query(EIR).filter(imei_condition, EIR.regex_mode == 0)
             for result in results:
                 result = result.__dict__
                 match_response_code = result['match_response_code']
