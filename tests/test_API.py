@@ -317,6 +317,38 @@ class IMS_Subscriber(unittest.TestCase):
         xres = {"Result": "OK"}
         self.assertEqual(xres, r.json(), "JSON body should match " + str(xres))
 
+class NotFound_Tests(unittest.TestCase):
+    """A lookup of a record that does not exist answers 404 with the usual
+    error document. Before, the GET handlers returned "200 null" for an
+    unknown IMSI or MSISDN and the IMS lookups "400 null" (KI-352), so a
+    client could not tell "no record" from a success or a bad request by the
+    status code. Provisioning systems and the Integration Guide rely on 404."""
+    not_found = {"result": "Failed", "reason": "Not found"}
+
+    def assert_not_found(self, r):
+        self.assertEqual(r.status_code, 404, "Status Code should be 404: " + str(r.status_code) + " " + str(r.text))
+        self.assertEqual(self.not_found, r.json(), "JSON body should be the error document")
+
+    def test_A_unknown_imsi_lookups(self):
+        for path in ('/auc/imsi/999999999999999',
+                     '/subscriber/imsi/999999999999999',
+                     '/ims_subscriber/ims_subscriber_imsi/999999999999999'):
+            with self.subTest(path=path):
+                self.assert_not_found(requests.get(str(base_url) + path))
+
+    def test_B_unknown_msisdn_lookups(self):
+        for path in ('/subscriber/msisdn/999999999999',
+                     '/subscriber/msisdn/+999999999999',
+                     '/ims_subscriber/ims_subscriber_msisdn/999999999999'):
+            with self.subTest(path=path):
+                self.assert_not_found(requests.get(str(base_url) + path))
+
+    def test_C_unknown_id(self):
+        headers = {"Content-Type": "application/json"}
+        self.assert_not_found(requests.get(str(base_url) + '/subscriber/999999999'))
+        self.assert_not_found(requests.patch(str(base_url) + '/auc/999999999', data=json.dumps({"amf": "8000"}), headers=headers))
+        self.assert_not_found(requests.delete(str(base_url) + '/apn/999999999'))
+
 class ChargingRule_Tests(unittest.TestCase):
     tft_id = 0
     charging_rule_id = 0

@@ -588,6 +588,14 @@ def handle_exception(e):
         return response_json, 400
     elif isinstance(e, ValueError):
         error_message = str(e)
+        # A record that does not exist is a 404, not an error: the database
+        # Get_* methods wrap sqlalchemy's NoResultFound in a ValueError, and
+        # GetObj/UpdateObj/DeleteObj raise their own messages for an unknown id.
+        if (e.args and isinstance(e.args[0], sqlalchemy.exc.NoResultFound)) \
+                or " found with id " in error_message \
+                or error_message == "The specified row does not exist":
+            response_json['reason'] = 'Not found'
+            return response_json, 404
         if "OperationalError" in error_message:
             response_json['reason'] = f'A database operational error occurred: {e}'
             return response_json, 400
@@ -597,6 +605,10 @@ def handle_exception(e):
         if "CSV file does not exist" in error_message:
             response_json['reason'] = f'EIR CSV file is not defined / does not exist'
             return response_json, 410
+        # Every other ValueError used to fall through and return None, which
+        # Flask served as "200 null" (KI-352).
+        response_json['reason'] = error_message
+        return response_json, 400
     else:
         response_json['reason'] = f'An internal server error occurred: {e}'
         logTool.log(service='API', level='error', message=f"[API] Additional Error Information: {traceback.format_exc()}\n{sys.exc_info()[2]}", redisClient=redisMessaging)
@@ -1150,7 +1162,7 @@ class PyHSS_IMS_SUBSCRIBER_MSISDN(Resource):
             return data, 200
         except Exception as E:
             print("Flask Exception: " + str(E))
-            return handle_exception(E), 400
+            return handle_exception(E)
 
 @ns_ims_subscriber.route('/ims_subscriber_imsi/<string:imsi>')
 class PyHSS_IMS_SUBSCRIBER_IMSI(Resource):
@@ -1161,7 +1173,7 @@ class PyHSS_IMS_SUBSCRIBER_IMSI(Resource):
             return data, 200
         except Exception as E:
             print("Flask Exception: " + str(E))
-            return handle_exception(E), 400
+            return handle_exception(E)
 
 def selfcare_settings():
     """(key, allowed forwarding target prefixes) of the self-care API."""
@@ -1256,7 +1268,7 @@ class PyHSS_IMS_Subscriber_All(Resource):
             return (data), 200
         except Exception as E:
             print(E)
-            return handle_exception(E), 400
+            return handle_exception(E)
 
 @ns_roaming.route('/rule/')
 class PyHSS_ROAMING_RULE(Resource):

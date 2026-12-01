@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Provisioning API: a lookup of a record that does not exist answers `404`
+  with `{"result": "Failed", "reason": "Not found"}`. Before, `GET /auc/imsi/`,
+  `/subscriber/imsi/`, `/subscriber/msisdn/` and `GET`/`PATCH`/`DELETE` by id
+  answered `200` with the body `null`, and the IMS subscriber lookups `400`
+  with `null`, because `handle_exception` had no return for a `ValueError`
+  that none of its patterns matched (volte.io KI-352). Any other unmatched
+  `ValueError` is now a `400` with the message as `reason`.
+
 ## [2.0.2] - 2026-11-12
 
 ### Fixed
