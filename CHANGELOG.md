@@ -59,6 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Zh MAA error answers follow TS 29.109 clause 4.2: a subscriber unknown to
+  the HSS or to the external AuC is Experimental-Result
+  `DIAMETER_ERROR_IDENTITY_UNKNOWN` (5401), every other failure Result-Code
+  `DIAMETER_UNABLE_TO_COMPLY` (5012), a disabled subscriber included. One
+  result AVP per answer and no error bit. Before, the answers carried 4181
+  (an S6a code), 5001, 5003 or 5012 in the Result-Code AVP and in an
+  Experimental-Result AVP at once (volte.io KI-376).
 - A Gx CCR-T for the IMS APN de-registers a subscriber who is still
   registered at the S-CSCF with a Cx RTR (TS 29.228 6.1.3, Reason-Info
   `IP-CAN session of the IMS APN ended`). A UE that vanished without a

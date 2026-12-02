@@ -47,9 +47,10 @@ PyHSS does not start with an invalid combination.
   subscriber when it re-synchronises.
 - Errors: `UNKNOWN_SUBSCRIBER` gives `DIAMETER_ERROR_USER_UNKNOWN` (5001);
   an unreachable AuC gives `DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE` (4181)
-  on S6a and Zh, `DIAMETER_TOO_BUSY` (3004) on Cx and Result-Code
+  on S6a, `DIAMETER_TOO_BUSY` (3004) on Cx and Result-Code
   `DIAMETER_UNABLE_TO_COMPLY` (5012) on SWx (TS 29.273 clause 8.1.2.1.2,
-  which defines no transient codes).
+  which defines no transient codes) and on Zh (TS 29.109 clause 4.2). On
+  Zh an unknown subscriber is `DIAMETER_ERROR_IDENTITY_UNKNOWN` (5401).
 - Metrics: `auc_requests_total`, `auc_latency_seconds`, `auc_pool_depth`,
   `auc_fallbacks_total`, `auc_failures_total`.
 

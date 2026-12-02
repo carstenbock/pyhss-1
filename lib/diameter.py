@@ -7388,6 +7388,29 @@ class Diameter:
     # ============================================================================
     # ZN-INTERFACE SPECIFIC METHODS
     # ============================================================================
+    def zh_error_answer(self, packet_vars, avps, result_code=None, experimental_code=None):
+        """Zh MAA that carries an error (TS 29.109 clause 4.2, step 2).
+
+        An identity the HSS does not know is DIAMETER_ERROR_IDENTITY_UNKNOWN
+        (5401) in an Experimental-Result; every other failure is Result-Code
+        DIAMETER_UNABLE_TO_COMPLY (5012) without authentication information.
+        Exactly one of the two AVPs is sent (clause 6.2), and no error bit:
+        that marks protocol errors only (RFC 6733 section 7.2). The answers
+        used to carry 4181 or 5001 in both AVPs (volte.io KI-376).
+        """
+        avp = self.generate_avp(263, 40, self.get_avp_data(avps, 263)[0])                                #Session-ID
+        avp += self.generate_avp(260, 40, "000001024000000c" + format(16777221, "x").zfill(8) + "0000010a4000000c000028af")   #Vendor-Specific-Application-ID
+        avp += self.generate_avp(277, 40, "00000001")                                                    #Auth-Session-State
+        avp += self.generate_avp(264, 40, self.OriginHost)                                               #Origin-Host
+        avp += self.generate_avp(296, 40, self.OriginRealm)                                              #Origin-Realm
+        if experimental_code is not None:
+            experimental_result = self.generate_vendor_avp(266, 40, 10415, "")
+            experimental_result += self.generate_avp(298, 40, self.int_to_hex(experimental_code, 4))
+            avp += self.generate_avp(297, 40, experimental_result)                                       #Experimental-Result
+        else:
+            avp += self.generate_avp(268, 40, self.int_to_hex(result_code, 4))                           #Result-Code
+        return self.generate_diameter_packet("01", "40", 303, 16777221, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)
+
     def Answer_16777221_303(self, packet_vars, avps):
         """
         3GPP Zh Multimedia Authentication Answer (MAA) for GBA
@@ -7440,7 +7463,7 @@ class Diameter:
             self.logTool.log(service='HSS', level='error', 
                             message=f"Failed to extract username: {str(e)}",
                             redisClient=self.redisMessaging)
-            return self.Respond_ResultCode(packet_vars, avps, 5001)
+            return self.zh_error_answer(packet_vars, avps, result_code=5012)
         
         # Extract Public-Identity (IMPU) -- OPTIONAL on Zh. GBA bootstrapping is
         # IMPI-based (TS 29.109 §6.3 / TS 33.220), so the BSF MAR does not carry
@@ -7480,19 +7503,22 @@ class Diameter:
                     prefixServiceName='metric'
                 )
                 
-                return self.Respond_ResultCode(packet_vars, avps, 5001)
+                return self.zh_error_answer(packet_vars, avps, experimental_code=5401)
 
             # No GBA bootstrapping for an administratively disabled subscriber.
             if not subscriber_details.get('enabled', True):
                 self.logTool.log(service='HSS', level='info',
-                                message=f"Zh MAR: IMSI {imsi} is disabled; rejecting with 5003",
+                                message=f"Zh MAR: IMSI {imsi} is disabled; rejecting with 5012",
                                 redisClient=self.redisMessaging)
-                return self.Respond_ResultCode(packet_vars, avps, 5003)
+                return self.zh_error_answer(packet_vars, avps, result_code=5012)
         except Exception as e:
             self.logTool.log(service='HSS', level='error', 
                             message=f"Database error: {str(e)}",
                             redisClient=self.redisMessaging)
-            return self.Respond_ResultCode(packet_vars, avps, 5012)
+            if 'No row was found' in str(e):
+                # Get_Subscriber raises for an IMSI that does not exist
+                return self.zh_error_answer(packet_vars, avps, experimental_code=5401)
+            return self.zh_error_answer(packet_vars, avps, result_code=5012)
         
         # Extract authentication scheme (GBA_ME or GBA_U)
         auth_scheme = "GBA_ME"  # Default
@@ -7525,13 +7551,13 @@ class Diameter:
                 self.logTool.log(service='HSS', level='error',
                                 message=f"No AuC associated with subscriber: {imsi}",
                                 redisClient=self.redisMessaging)
-                return self.Respond_ResultCode(packet_vars, avps, 4181)
+                return self.zh_error_answer(packet_vars, avps, result_code=5012)
 
             try:
                 vectors = self.database.get_auth_vectors(auc_id, "sip_auth", plmn=plmn)
             except external_auc.UnknownSubscriber as error:
                 self.logTool.log(service='HSS', level='error', message=f"Zh MAR: no vectors for IMSI {imsi}: {error}", redisClient=self.redisMessaging)
-                return self.Respond_ResultCode(packet_vars, avps, 5001)
+                return self.zh_error_answer(packet_vars, avps, experimental_code=5401)
             sip_authenticate = vectors['SIP_Authenticate']   # RAND || AUTN
             rand = sip_authenticate[:16]
             autn = sip_authenticate[16:]
@@ -7546,7 +7572,7 @@ class Diameter:
             self.logTool.log(service='HSS', level='error',
                             message=f"Failed to generate auth vector: {str(e)}",
                             redisClient=self.redisMessaging)
-            return self.Respond_ResultCode(packet_vars, avps, 4181)
+            return self.zh_error_answer(packet_vars, avps, result_code=5012)
         
         # Build MAA response AVPs
         

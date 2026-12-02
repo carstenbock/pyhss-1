@@ -358,9 +358,12 @@ prom_diam_auth_event_count{
 | Code | Meaning | Cause |
 |------|---------|-------|
 | 2001 | DIAMETER_SUCCESS | Successful authentication |
-| 5001 | DIAMETER_AVP_UNSUPPORTED | Missing or invalid AVPs |
-| 5012 | DIAMETER_UNABLE_TO_COMPLY | Generic server error |
-| 4181 | DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE | No AuC data available |
+| 5401 | DIAMETER_ERROR_IDENTITY_UNKNOWN (Experimental-Result) | The HSS, or the external AuC, does not know the subscriber |
+| 5012 | DIAMETER_UNABLE_TO_COMPLY | Every other failure: no User-Name, subscriber disabled, no AuC record, no vectors (TS 29.109 clause 4.2) |
+
+An error answer carries either Result-Code or Experimental-Result, never
+both. Before, "no vectors" was 4181 and an unknown subscriber 5001 or 5012,
+each in both AVPs, and a disabled subscriber 5003 (volte.io KI-376).
 
 ### Error Logging
 

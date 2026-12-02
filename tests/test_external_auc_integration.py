@@ -125,6 +125,7 @@ def hss(tmp_path, monkeypatch, auc):
     node = Diameter.__new__(Diameter)
     node.logTool = LogTool(config)
     node.redisMessaging = NullMessaging()
+    node.zn_enabled = False                      # no B-TID bookkeeping in these tests
     db.redisMessaging = NullMessaging()
     node.database = db
     node.OriginHost = node.string_to_hex("hss01")
@@ -210,7 +211,8 @@ def mar(node, imsi, application_id, scheme, resync=None):
     avp += node.generate_vendor_avp(607, "c0", 10415, node.int_to_hex(1, 4))
     packet = node.generate_diameter_packet("01", "c0", 303, application_id, "00000001", "00000002", avp)
     packet_vars, avps = node.decode_diameter_packet(bytes.fromhex(packet))
-    handler = node.Answer_16777216_303 if application_id == 16777216 else node.Answer_16777265_303
+    handler = {16777216: node.Answer_16777216_303, 16777265: node.Answer_16777265_303,
+               16777221: node.Answer_16777221_303}[application_id]
     return answer_avps(node, handler(packet_vars, avps))
 
 
@@ -418,3 +420,38 @@ def test_mock_auc_implements_the_published_specification():
                 assert served_fields[field][0] == pattern, f"{name}.{field}"
             if minimum is not None:
                 assert served_fields[field][1:3] == (minimum, maximum), f"{name}.{field}"
+
+
+# --- Zh (GBA): TS 29.109 clause 4.2 -------------------------------------------
+
+def test_zh_vector_from_the_external_auc(hss):
+    _, avps = mar(hss, IMSI_EXTERNAL, 16777221, "Digest-AKAv1-MD5")
+    assert result_code(hss, avps) == 2001
+    usim_check(sip_vector(hss, avps))
+
+
+def test_zh_errors_carry_one_result_avp_with_the_code_of_ts_29109(hss):
+    # A BSF of another vendor knows 5401 and 5012 on Zh and nothing else; the
+    # answers used to carry 4181 (an S6a code) or 5001 in the Result-Code AVP
+    # and in an Experimental-Result AVP at once, with the error bit.
+    packet_vars, avps = mar(hss, IMSI_UNKNOWN_IN_AUC, 16777221, "Digest-AKAv1-MD5")
+    assert experimental_result(hss, avps) == 5401       # DIAMETER_ERROR_IDENTITY_UNKNOWN
+    assert result_code(hss, avps) is None
+    assert not int(packet_vars["flags"], 16) & 0x20
+    _, avps = mar(hss, "001010000000999", 16777221, "Digest-AKAv1-MD5")
+    assert experimental_result(hss, avps) == 5401 and result_code(hss, avps) is None
+    hss.auc.stop()
+    packet_vars, avps = mar(hss, IMSI_EXTERNAL, 16777221, "Digest-AKAv1-MD5")
+    assert result_code(hss, avps) == 5012               # DIAMETER_UNABLE_TO_COMPLY
+    assert experimental_result(hss, avps) is None
+    assert not int(packet_vars["flags"], 16) & 0x20
+    assert not [avp for avp in avps if avp["avp_code"] == 612], "no authentication information"
+
+
+def test_zh_disabled_subscriber_is_an_error_like_any_other(hss):
+    # TS 29.109 clause 4.2 lists no code for a disabled subscriber, so it is
+    # DIAMETER_UNABLE_TO_COMPLY and no vector is handed out for it.
+    hss.database.UpdateObj(SUBSCRIBER, {"enabled": False}, 1)
+    _, avps = mar(hss, IMSI_EXTERNAL, 16777221, "Digest-AKAv1-MD5")
+    assert result_code(hss, avps) == 5012 and experimental_result(hss, avps) is None
+    assert not [avp for avp in avps if avp["avp_code"] == 612]

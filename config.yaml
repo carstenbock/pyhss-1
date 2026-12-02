@@ -169,7 +169,7 @@ hss:
     # repeated once when no connection came about, never after that.
     timeout: 2.0
     connect_timeout: 0.5
-    # AuC unreachable: "fail" rejects the request (S6a/Zh 4181, Cx 3004, SWx 5012).
+    # AuC unreachable: "fail" rejects the request (S6a 4181, Cx 3004, SWx and Zh 5012).
     # "fallback_local" computes the vectors here for subscribers that still
     # have K and OPc in this database, and logs an error each time.
     on_failure: "fail"
