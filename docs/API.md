@@ -608,7 +608,7 @@ subscriber management.
 |---------------|-------------|
 | `PUT /pcrf/` | Push a predefined charging rule to a subscriber (Gx RAR) |
 | `GET /pcrf/<charging_rule_id>` | Get a charging rule with its resolved TFT list |
-| `PUT /pcrf/clr_subscriber` | Trigger a Cancel Location Request for a subscriber |
+| `PUT /pcrf/clr_subscriber` | Trigger a Cancel Location Request for a subscriber (sent through the Diameter nodes) |
 | `PUT /pcrf/pcscf_restoration_subscriber` | Trigger P-CSCF restoration for one IMS subscriber |
 | `PUT /pcrf/pcscf_restoration` | Trigger P-CSCF restoration for all subscribers on a P-CSCF |
 | `GET /pcrf/pcrf_subscriber/list` | List all PCRF-served subscribers |

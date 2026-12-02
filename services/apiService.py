@@ -49,6 +49,7 @@ from network_control import (
 from pyhss_config import config
 from enum_management import ENUMClient, ENUMManagementError
 import simservs_selfcare
+import bulk_deregister
 
 
 siteName = config.get("hss", {}).get("site_name", "")
@@ -261,6 +262,14 @@ def post_to_diameter_node(url, payload):
 
 
 def teardown_subscriber_and_relay(imsi, domains, immediate_reattach=False):
+    return teardown_subscriber_and_relay_report(imsi, domains, immediate_reattach)[0]
+
+
+def teardown_subscriber_and_relay_report(imsi, domains, immediate_reattach=False, keep_unsent_state=False):
+    """Returns (warnings, the domains no HSS node could send).
+
+    keep_unsent_state: leave the serving MME / S-CSCF of a domain nobody could
+    send in the database, so a later run can try that subscriber again."""
     # Keep serving-node fields until Diameter pods have sent CLR/RTR. The
     # Diameter pods read their own database replica, so the relay carries the
     # serving-node fields read here from the primary (KI-38).
@@ -289,17 +298,18 @@ def teardown_subscriber_and_relay(imsi, domains, immediate_reattach=False):
         [domain for domain in domains if not report.get(domain)])
     if unsent:
         warnings.append(f"No HSS node could send the teardown for domains {unsent} of IMSI {imsi}")
-    if 'epc' in domains:
+    cleared = [domain for domain in domains if not (keep_unsent_state and domain in unsent)]
+    if 'epc' in cleared:
         try:
             databaseClient.Update_Serving_MME(imsi=imsi, serving_mme=None)
         except Exception as exc:
             warnings.append(f"Failed to clear serving MME for IMSI {imsi}: {exc}")
-    if 'ims' in domains:
+    if 'ims' in cleared:
         try:
             databaseClient.Update_Serving_CSCF(imsi=imsi, serving_cscf=None)
         except Exception as exc:
             warnings.append(f"Failed to clear serving S-CSCF for IMSI {imsi}: {exc}")
-    return warnings
+    return warnings, unsent
 
 
 def push_ims_profile_and_relay(ims_subscriber):
@@ -1979,6 +1989,81 @@ class PyHSS_OAM_Bulk_Subscribers(Resource):
             print(E)
             return handle_exception(E)
 
+bulkDeregisterTargetsParser = reqparse.RequestParser()
+bulkDeregisterTargetsParser.add_argument('mode', type=str, default='full', location='args', help="'full' or 'epc'")
+bulkDeregisterTargetsParser.add_argument('serving_mme', type=str, location='args', help='Only subscribers of this MME')
+
+
+def bulk_deregister_one(imsi, domains):
+    """Deregister one subscriber of a bulk job; returns the domains nobody sent."""
+    unsent = teardown_subscriber_and_relay_report(imsi, list(domains), immediate_reattach=True, keep_unsent_state=True)[1]
+    if 'pcrf' in domains and 'pcrf' not in unsent:
+        # As /oam/deregister: the Gx sessions were released, drop their rows.
+        subscriberId = databaseClient.Get_Subscriber(imsi=str(imsi)).get('subscriber_id')
+        if subscriberId is not None:
+            for apnKey in (databaseClient.Get_Serving_APNs(subscriber_id=subscriberId).get('apns') or {}):
+                databaseClient.Update_Serving_APN(imsi=imsi, apn=apnKey, pcrf_session_id=None, serving_pgw=None, subscriber_routing='')
+    return unsent
+
+
+@ns_oam.route('/bulk/deregister')
+class PyHSS_OAM_Bulk_Deregister(Resource):
+    def get(self):
+        '''State of the last bulk deregistration job'''
+        try:
+            job = bulk_deregister.status(redisMessaging.redisClient)
+            return (job, 200) if job else ({'state': 'none'}, 200)
+        except Exception as E:
+            print(E)
+            return handle_exception(E)
+
+    def post(self):
+        '''Deregister every served subscriber from the network at a limited rate; the UEs attach and register again'''
+        try:
+            json_data = request.get_json(force=True, silent=True) or {}
+            mode = json_data.get('mode', 'full')
+            serving_mme = json_data.get('serving_mme') or None
+            try:
+                rate = bulk_deregister.validate(mode, json_data.get('rate', bulk_deregister.RATE_DEFAULT))
+            except ValueError as E:
+                return {'result': 'Failed', 'reason': str(E)}, 400
+            imsis = databaseClient.Served_Imsis(mode, serving_mme)
+            job = bulk_deregister.start(redisMessaging.redisClient, imsis, mode, rate, bulk_deregister_one,
+                                        serving_mme=serving_mme, node=originHostname)
+            if job is None:
+                return {'result': 'Failed', 'reason': 'a bulk deregistration is already running'}, 409
+            logTool.log(service='API', level='warning', message=f"[API] Bulk deregistration {job['id']} started: mode {mode}, {len(imsis)} subscribers, {rate}/s, MME {serving_mme or 'any'}", redisClient=redisMessaging)
+            return job, 202
+        except Exception as E:
+            print(E)
+            return handle_exception(E)
+
+    def delete(self):
+        '''Stop the running bulk deregistration job before its next subscriber'''
+        try:
+            job = bulk_deregister.cancel(redisMessaging.redisClient)
+            if job is None:
+                return {'result': 'Failed', 'reason': 'no bulk deregistration is running'}, 404
+            return job, 202
+        except Exception as E:
+            print(E)
+            return handle_exception(E)
+
+@ns_oam.route('/bulk/deregister/targets')
+class PyHSS_OAM_Bulk_Deregister_Targets(Resource):
+    @ns_oam.expect(bulkDeregisterTargetsParser)
+    def get(self):
+        '''Number of subscribers a bulk deregistration would reach, and the attached subscribers per MME'''
+        try:
+            args = bulkDeregisterTargetsParser.parse_args()
+            if args['mode'] not in bulk_deregister.MODES:
+                return {'result': 'Failed', 'reason': f"mode must be one of {sorted(bulk_deregister.MODES)}"}, 400
+            return {'count': len(databaseClient.Served_Imsis(args['mode'], args['serving_mme'])),
+                    'by_mme': databaseClient.Count_Served_By_MME()}, 200
+        except Exception as E:
+            print(E)
+            return handle_exception(E)
+
 @ns_oam.route('/reconcile/ims/<string:imsi>')
 class PyHSS_OAM_Reconcile_IMS(Resource):
     def get(self, imsi):
@@ -2267,24 +2352,15 @@ class PyHSS_PCRF_CLR_Subscriber(Resource):
             except Exception as e:
                 result = {"Result": "Error: Subscriber is not currently served by an MME"}
                 return result, 400
-            
-            servingMmeRealm = subscriberData.get('serving_mme_realm', None)
-            servingMme = subscriberData.get('serving_mme', None)
 
-            diameterRequest = diameterClient.sendDiameterRequest(
-                requestType='CLR',
-                hostname=servingMmePeer,
-                imsi=imsi, 
-                DestinationHost=servingMme, 
-                DestinationRealm=servingMmeRealm, 
-                CancellationType=2,
-                immediateReattach=True
-            )
+            # The API process holds no Diameter peers: the CLR goes out through
+            # the Diameter nodes, like the 'epc' part of /oam/deregister (KI-370).
+            warnings, unsent = teardown_subscriber_and_relay_report(imsi, ['epc'], immediate_reattach=True)
 
-            if diameterRequest == '':
+            if unsent:
                 result = {"Result": f"Unable to send Cancel Location Request via {servingMmePeer} for IMSI {imsi} - is the diameter peer connected?"}
                 return result, 400
-            
+
             result = {"Result": f"Successfully sent Cancel Location Request via {servingMmePeer} for IMSI {imsi}"}
             return result, 200
 

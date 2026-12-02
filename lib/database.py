@@ -1803,6 +1803,47 @@ class Database:
             self.safe_close(session)
         return deleted
 
+    def Served_Imsis(self, mode='full', serving_mme=None):
+        """Sorted IMSIs of the subscribers the network currently serves, the
+        targets of a bulk deregistration (volte.io ADR-0073).
+
+        mode 'epc': subscribers with a serving MME. mode 'full': also those
+        with an S-CSCF or a Gx session, so a UE that is only on VoWiFi is
+        included. serving_mme narrows both modes to the subscribers of that
+        one MME.
+        """
+        Session = sessionmaker(bind=self.engine)
+        session = Session()
+        try:
+            on_mme = SUBSCRIBER.serving_mme.isnot(None)
+            if serving_mme:
+                on_mme = SUBSCRIBER.serving_mme == serving_mme
+            imsis = {row[0] for row in session.query(SUBSCRIBER.imsi).filter(on_mme)}
+            if mode == 'full' and not serving_mme:
+                imsis.update(row[0] for row in session.query(IMS_SUBSCRIBER.imsi).filter(
+                    IMS_SUBSCRIBER.scscf.isnot(None)))
+                imsis.update(row[0] for row in session.query(SUBSCRIBER.imsi).join(
+                    SERVING_APN, SERVING_APN.subscriber_id == SUBSCRIBER.subscriber_id).filter(
+                    SERVING_APN.serving_pgw.isnot(None)))
+            return sorted(imsi for imsi in imsis if imsi)
+        except Exception as E:
+            raise ValueError(E)
+        finally:
+            self.safe_close(session)
+
+    def Count_Served_By_MME(self):
+        """Number of attached subscribers per serving MME."""
+        Session = sessionmaker(bind=self.engine)
+        session = Session()
+        try:
+            rows = session.query(SUBSCRIBER.serving_mme, func.count(SUBSCRIBER.subscriber_id)).filter(
+                SUBSCRIBER.serving_mme.isnot(None)).group_by(SUBSCRIBER.serving_mme)
+            return {mme: count for mme, count in rows}
+        except Exception as E:
+            raise ValueError(E)
+        finally:
+            self.safe_close(session)
+
     def Get_Served_PCRF_Subscribers(self, get_local_users_only=False):
         self.logTool.log(service='Database', level='debug', message="Getting all subscribers served by this PCRF", redisClient=self.redisMessaging)
         Session = sessionmaker(bind=self.engine)

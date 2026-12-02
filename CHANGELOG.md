@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Bulk deregistration: `POST /oam/bulk/deregister` starts a job in the API
+  process that deregisters every served subscriber through the teardown relay
+  at a limited rate (`rate`, 1 to 100 per second, default 10), in the scope
+  `full` (Gx, S6a, Cx, SWx) or `epc` (S6a CLR only), optionally for one
+  `serving_mme`. `GET` reports the job, `DELETE` stops it, `GET
+  /oam/bulk/deregister/targets` counts whom a run would reach. One job at a
+  time; its state is in Redis, and a job whose process ended is reported as
+  `interrupted`. A subscriber nobody could reach keeps its serving state, so
+  a new run tries it again (volte.io ADR-0073).
 - External AuC: authentication vectors can be fetched from an external
   Authentication Centre over the AuC Vector Service API v1
   (`docs/auc-vector-service-v1.yaml`: REST/JSON, HTTPS with mutual TLS)
@@ -55,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `IP-CAN session of the IMS APN ended`). A UE that vanished without a
   de-REGISTER was only forgotten by the HSS and released at the P-CSCF (Rx
   ASR); the S-CSCF kept the binding until it expired (volte.io KI-367).
+
+- `PUT /pcrf/clr_subscriber` sends its CLR through the Diameter nodes, like
+  the `epc` part of `/oam/deregister`, and clears the stored serving MME. The
+  API process tried to send it itself, which it cannot without Diameter peers,
+  and answered 400 (volte.io KI-370).
 
 - Provisioning API: a lookup of a record that does not exist answers `404`
   with `{"result": "Failed", "reason": "Not found"}`. Before, `GET /auc/imsi/`,
