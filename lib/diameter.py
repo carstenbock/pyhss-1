@@ -4459,16 +4459,14 @@ class Diameter:
         The AuC does not know the subscriber: DIAMETER_ERROR_USER_UNKNOWN (5001).
         The scheme needs the key itself (SIP Digest with the external AuC):
         DIAMETER_ERROR_AUTH_SCHEME_NOT_SUPPORTED (5006, TS 29.229 section 6.2.2).
-        No vectors at the moment: DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE (4181,
-        TS 29.272 section 7.4.4.1) on S6a and SWx. TS 29.229 has no such code,
-        so Cx answers DIAMETER_TOO_BUSY (3004, RFC 6733 section 7.1.3) and the
-        S-CSCF may try again.
-        SPEC-DEVIATION: TS 29.273 clause 8.1.2.1.2 -- an error of the SWx
-        authentication procedure that the clause does not list shall be
-        answered with Result-Code DIAMETER_UNABLE_TO_COMPLY (5012), and clause
-        10.4.1 defines no transient codes for SWx (checked in V18.6.0). The
-        HSS sends 4181 of TS 29.272 instead, so that the AAA server can tell
-        an AuC outage from a rejected user (volte.io KI-373).
+        No vectors at the moment:
+        - S6a: DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE (4181, TS 29.272
+          section 7.4.4.1).
+        - SWx: Result-Code DIAMETER_UNABLE_TO_COMPLY (5012). TS 29.273 clause
+          8.1.2.1.2 asks for it for every error the clause does not list, and
+          clause 10.4.1 defines no transient codes (volte.io KI-373).
+        - Cx: TS 29.229 has no such code, so the answer is DIAMETER_TOO_BUSY
+          (3004, RFC 6733 section 7.1.3) and the S-CSCF may try again.
         """
         avp = self.generate_avp(263, 40, self.get_avp_data(avps, 263)[0])                                #Session-ID
         avp += self.generate_avp(260, 40, "000001024000000c" + format(int(application_id),"x").zfill(8) + "0000010a4000000c000028af")   #Vendor-Specific-Application-ID
@@ -4484,6 +4482,9 @@ class Diameter:
             experimental_code = None
             avp += self.generate_avp(268, 40, self.int_to_hex(3004, 4))                                  #Result-Code: DIAMETER_TOO_BUSY
             flags = "60"                                                                                 #Error bit: protocol error
+        elif application_id == 16777265:
+            experimental_code = None
+            avp += self.generate_avp(268, 40, self.int_to_hex(5012, 4))                                  #Result-Code: DIAMETER_UNABLE_TO_COMPLY
         else:
             experimental_code = 4181
         if experimental_code is not None:

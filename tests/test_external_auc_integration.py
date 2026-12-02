@@ -328,15 +328,21 @@ def test_subscriber_unknown_in_the_auc(hss):
     assert experimental_result(hss, avps) == 5001
 
 
-def test_auc_down_fails_with_a_transient_error(hss):
+def test_auc_down_fails_with_the_code_of_each_interface(hss):
+    # S6a has a transient code of its own (TS 29.272). Cx has none, so the
+    # S-CSCF gets a protocol error it may retry. On SWx TS 29.273 clause
+    # 8.1.2.1.2 asks for Result-Code DIAMETER_UNABLE_TO_COMPLY and defines no
+    # transient codes; a third-party AAA server does not know 4181 there.
     hss.auc.stop()
     _, avps = air(hss, IMSI_EXTERNAL)
     assert experimental_result(hss, avps) == 4181       # DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE
     packet_vars, avps = mar(hss, IMSI_EXTERNAL, 16777216, "Digest-AKAv1-MD5")
     assert result_code(hss, avps) == 3004               # DIAMETER_TOO_BUSY
     assert int(packet_vars["flags"], 16) & 0x20, "a protocol error carries the E bit"
-    _, avps = mar(hss, IMSI_EXTERNAL, 16777265, "EAP-AKA")
-    assert experimental_result(hss, avps) == 4181
+    packet_vars, avps = mar(hss, IMSI_EXTERNAL, 16777265, "EAP-AKA")
+    assert result_code(hss, avps) == 5012               # DIAMETER_UNABLE_TO_COMPLY
+    assert experimental_result(hss, avps) is None, "TS 29.273 defines no 4181"
+    assert not int(packet_vars["flags"], 16) & 0x20, "5012 is no protocol error"
 
 
 def test_auc_down_does_not_touch_local_subscribers(hss):

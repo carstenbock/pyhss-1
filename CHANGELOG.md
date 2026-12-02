@@ -39,9 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The API refuses an AuC record (`PUT /auc/`, `PATCH /auc/<id>`, bulk create)
   that has neither `ki` and `opc` nor an `auc_reference`, or whose
   `auth_backend` does not fit its content, with `400`.
-- A failed vector generation is answered: S6a AIA and SWx MAA with
-  Experimental-Result `DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE` (4181), Cx
-  MAA with Result-Code `DIAMETER_TOO_BUSY` (3004). Before, the S6a AIR got no
+- A failed vector generation is answered: S6a AIA with Experimental-Result
+  `DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE` (4181), Cx MAA with Result-Code
+  `DIAMETER_TOO_BUSY` (3004), SWx MAA with Result-Code
+  `DIAMETER_UNABLE_TO_COMPLY` (5012, TS 29.273 clause 8.1.2.1.2; a first
+  version sent 4181 on SWx, volte.io KI-373). Before, the S6a AIR got no
   answer at all and Cx/SWx got 5012.
 - An S6a AIR asks for all requested vectors in one call of
   `get_auth_vectors`.
