@@ -4655,9 +4655,12 @@ class Diameter:
             imsi, subscriber_details = self.swx_subscriber(username)
             if not subscriber_details.get('enabled', True):
                 self.logTool.log(service='HSS', level='info',
-                                 message="SWx MAR: IMSI " + str(imsi) + " is disabled; rejecting with 5003",
+                                 message="SWx MAR: IMSI " + str(imsi) + " is disabled; rejecting with 5012",
                                  redisClient=self.redisMessaging)
-                avp += self.generate_avp(268, 40, self.int_to_hex(5003, 4))
+                # TS 29.273 clause 8.1.2.1.2 lists no code for a disabled
+                # subscriber: DIAMETER_UNABLE_TO_COMPLY, as for every case
+                # the clause does not name (was 5003).
+                avp += self.generate_avp(268, 40, self.int_to_hex(5012, 4))
                 response = self.generate_diameter_packet("01", "40", 303, 16777265, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)
                 return response
         except Exception as e:
@@ -4798,9 +4801,10 @@ class Diameter:
         # never tell the HSS that the session is gone (TS 29.273 §8.1.2.2).
         if server_assignment_type in SWX_SAT_REGISTRATION_TYPES and not subscriber_details.get('enabled', True):
             self.logTool.log(service='HSS', level='info',
-                             message="SWx SAR: IMSI " + str(imsi) + " is disabled; rejecting with 5003",
+                             message="SWx SAR: IMSI " + str(imsi) + " is disabled; rejecting with 5012",
                              redisClient=self.redisMessaging)
-            avp += self.generate_avp(268, 40, self.int_to_hex(5003, 4))
+            # DIAMETER_UNABLE_TO_COMPLY, like the SWx MAR (was 5003)
+            avp += self.generate_avp(268, 40, self.int_to_hex(5012, 4))
             response = self.generate_diameter_packet("01", "40", 301, 16777265, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)
             return response
 

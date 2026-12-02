@@ -455,3 +455,22 @@ def test_zh_disabled_subscriber_is_an_error_like_any_other(hss):
     _, avps = mar(hss, IMSI_EXTERNAL, 16777221, "Digest-AKAv1-MD5")
     assert result_code(hss, avps) == 5012 and experimental_result(hss, avps) is None
     assert not [avp for avp in avps if avp["avp_code"] == 612]
+
+
+def test_swx_disabled_subscriber_is_unable_to_comply(hss):
+    # TS 29.273 clause 8.1.2.1.2: a case the clause does not list is
+    # DIAMETER_UNABLE_TO_COMPLY; 5003 is no SWx answer of the HSS.
+    hss.database.UpdateObj(SUBSCRIBER, {"enabled": False}, 1)
+    _, avps = mar(hss, IMSI_EXTERNAL, 16777265, "EAP-AKA")
+    assert result_code(hss, avps) == 5012 and experimental_result(hss, avps) is None
+    assert not [avp for avp in avps if avp["avp_code"] == 612]
+    # The registration that would follow is refused the same way.
+    avp = hss.generate_avp(263, 40, hss.string_to_hex("aaa;1;2"))
+    avp += hss.generate_avp(264, 40, hss.string_to_hex("aaa." + REALM))
+    avp += hss.generate_avp(296, 40, hss.string_to_hex(REALM))
+    avp += hss.generate_avp(1, 40, hss.string_to_hex(IMSI_EXTERNAL + "@nai.epc.mnc001.mcc001.3gppnetwork.org"))
+    avp += hss.generate_vendor_avp(614, "c0", 10415, hss.int_to_hex(1, 4))     # Server-Assignment-Type REGISTRATION
+    packet = hss.generate_diameter_packet("01", "c0", 301, 16777265, "00000001", "00000002", avp)
+    packet_vars, avps = hss.decode_diameter_packet(bytes.fromhex(packet))
+    _, avps = answer_avps(hss, hss.Answer_16777265_301(packet_vars, avps))
+    assert result_code(hss, avps) == 5012

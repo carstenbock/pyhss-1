@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- SWx MAR, and a registering SWx SAR, for a disabled subscriber are answered
+  with Result-Code `DIAMETER_UNABLE_TO_COMPLY` (5012) instead of 5003:
+  TS 29.273 clause 8.1.2.1.2 asks for 5012 for every case it does not list.
 - Zh MAA error answers follow TS 29.109 clause 4.2: a subscriber unknown to
   the HSS or to the external AuC is Experimental-Result
   `DIAMETER_ERROR_IDENTITY_UNKNOWN` (5401), every other failure Result-Code
