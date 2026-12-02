@@ -9,7 +9,7 @@ from sqlalchemy_utils import create_database, database_exists
 
 
 class DatabaseSchema:
-    latest = 8
+    latest = 9
 
     def __init__(self, logTool, base, engine: Engine, main_service: bool):
         self.logTool = logTool
@@ -337,6 +337,59 @@ class DatabaseSchema:
             self.add_foreign_key("operation_log", "ifc_template_id", "ifc_template", "ifc_template_id")
         self.set_version(8)
 
+    def drop_not_null(self, table, column, typename):
+        """Allow NULL in an existing column. Not possible on SQLite, which
+        cannot alter a column."""
+        inspector = sqlalchemy.inspect(self.engine)
+        if all(col["nullable"] for col in inspector.get_columns(table) if col["name"] == column):
+            return
+        if self.engine.name == "mysql":
+            self.execute(f"ALTER TABLE {table} MODIFY {column} {typename} NULL")
+        else:
+            self.execute(f"ALTER TABLE {table} ALTER COLUMN {column} DROP NOT NULL")
+
+    def redact_auc_keys_in_operation_log(self):
+        """Remove the AuC keys that earlier versions wrote to the operation
+        log in clear text. The entries stay; their key values do not."""
+        secrets = ("opc", "ki", "des", "kid", "psk", "adm1")
+        with self.engine.connect() as conn:
+            rows = conn.execute(sqlalchemy.text("SELECT id, changes FROM operation_log WHERE table_name = 'auc'")).fetchall()
+            for row_id, changes in rows:
+                parts = (changes or "").split("\r\n\r\n")
+                redacted = [
+                    f"{part.split(': ', 1)[0]}: [redacted] *** ----> [redacted] ***"
+                    if part.split(": ", 1)[0] in secrets else part
+                    for part in parts
+                ]
+                if redacted != parts:
+                    conn.execute(
+                        sqlalchemy.text("UPDATE operation_log SET changes = :changes WHERE id = :id"),
+                        {"changes": "\r\n\r\n".join(redacted), "id": row_id},
+                    )
+            conn.commit()
+
+    def upgrade_add_external_auc(self):
+        if self.get_version() >= 9:
+            return
+        self.upgrade_msg(9)
+        # Vectors from an external AuC: such a record holds a reference instead
+        # of K and OPc. Existing rows keep NULL in both new columns, which is
+        # the local backend they always had.
+        self.add_column("auc", "auth_backend", "VARCHAR(16)")
+        self.add_column("auc", "auc_reference", "VARCHAR(128)")
+        if self.engine.name == "sqlite":
+            self.logTool.log(
+                service="Database",
+                level="info",
+                message="SQLite cannot alter a column; auc.ki and auc.opc stay NOT NULL on this "
+                        "upgraded database, so a record of the external AuC needs empty strings there",
+            )
+        else:
+            self.drop_not_null("auc", "ki", "VARCHAR(32)")
+            self.drop_not_null("auc", "opc", "VARCHAR(32)")
+        self.redact_auc_keys_in_operation_log()
+        self.set_version(9)
+
     def upgrade_all(self):
         self.upgrade_from_20240603_release_1_0_1()
         self.upgrade_add_ifc_template()
@@ -346,3 +399,4 @@ class DatabaseSchema:
         self.upgrade_add_scscf_state()
         self.upgrade_add_scscf_restoration_info()
         self.upgrade_add_ifc_template_foreign_keys()
+        self.upgrade_add_external_auc()

@@ -76,6 +76,31 @@ def _apply_env_overrides(cfg):
     if swx_aaa is not None:
         hss["swx_aaa_destination_hosts"] = [h.strip() for h in swx_aaa.replace(" ", ",").split(",") if h.strip()]
 
+    # External AuC (docs/auc-vector-service-v1.yaml): the Helm charts set
+    # these, so the config.yaml of an image needs no block for it.
+    backend = os.environ.get("AUTH_BACKEND")
+    if backend:
+        hss["auth_backend"] = backend.strip()
+    if os.environ.get("EXTERNAL_AUC_ENABLED") is not None:
+        auc = hss.setdefault("external_auc", {}) or {}
+        hss["external_auc"] = auc
+        auc["enabled"] = _as_bool(os.environ["EXTERNAL_AUC_ENABLED"])
+        for key, convert in (
+            ("url", str), ("tls_cert", str), ("tls_key", str), ("tls_ca", str), ("on_failure", str),
+            ("timeout", float), ("connect_timeout", float), ("down_hold_seconds", float),
+        ):
+            value = os.environ.get("EXTERNAL_AUC_" + key.upper())
+            if value not in (None, ""):
+                auc[key] = convert(value.strip())
+        pool = auc.setdefault("pool", {}) or {}
+        auc["pool"] = pool
+        if os.environ.get("EXTERNAL_AUC_POOL_ENABLED") is not None:
+            pool["enabled"] = _as_bool(os.environ["EXTERNAL_AUC_POOL_ENABLED"])
+        for key, convert in (("depth", int), ("low_water", int), ("max_age_seconds", float), ("max_subscribers", int)):
+            value = os.environ.get("EXTERNAL_AUC_POOL_" + key.upper())
+            if value not in (None, ""):
+                pool[key] = convert(value.strip())
+
     return cfg
 
 
@@ -121,6 +146,14 @@ def validate_config():
             f"ERROR: invalid value for hss.roaming.inbound.reject_unknown_imsis_with: '{reject_cause}'. "
             f"Valid options are: {', '.join(sorted(valid_reject_causes))}"
         )
+        sys.exit(1)
+
+    import external_auc
+
+    errors = external_auc.config_errors(config)
+    for error in errors:
+        print(f"ERROR: {error}")
+    if errors:
         sys.exit(1)
 
 

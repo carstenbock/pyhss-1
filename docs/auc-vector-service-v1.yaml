@@ -1,0 +1,206 @@
+openapi: 3.0.3
+info:
+  title: AuC Vector Service API
+  version: 1.0.0
+  description: |
+    Interface between an HSS and an external Authentication Centre (AuC). The HSS
+    asks for authentication vectors; the AuC holds the subscriber keys (K, OPc),
+    the sequence numbers (SQN) and the algorithm, and never discloses them.
+
+    The API is modeled on the 3GPP service-based authentication services
+    (Nudm_UEAuthentication, TS 29.503, in particular the HSS vector generation
+    `HssAuthenticationInfoRequest` / `HssAuthenticationInfoResult`, and
+    Nhss_UEAuthentication, TS 29.563), adapted to EPS-AKA and IMS-AKA.
+
+    Rules for both sides:
+
+    * **Vectors are single-use.** The AuC never returns the same vector twice.
+      The HSS never hands a vector to more than one requester and never repeats a
+      request that the AuC may have processed.
+    * **The AuC owns SQN.** It generates sequence numbers per TS 33.102 Annex C
+      (SQN = SEQ || IND). Several HSS instances fetch and pool vectors for the
+      same subscriber independently, so vectors reach the UE out of order; the AuC
+      MUST give consecutive vectors different IND values so the USIM accepts them.
+    * **Re-synchronisation.** A request with `resynchronizationInfo` carries the
+      RAND of the failed challenge and the AUTS of the UE (TS 33.102 clause 6.3.5).
+      The AuC MUST verify MAC-S, set its SQN from SQN_MS when it is valid, and
+      return fresh vectors in the same response. With an invalid MAC-S it keeps its
+      SQN and still returns fresh vectors (TS 33.102 clause 6.3.5).
+    * **Encoding.** All binary values are lower-case or upper-case hexadecimal
+      strings without separators.
+    * **Transport.** HTTPS with mutual TLS. The AuC MUST reject clients without a
+      certificate issued by the CA it trusts.
+servers:
+  - url: https://auc.example.org
+paths:
+  /auc/v1/subscribers/{aucReference}/authentication-vectors:
+    post:
+      operationId: generateAuthenticationVectors
+      summary: Generate authentication vectors for one subscriber
+      parameters:
+        - name: aucReference
+          in: path
+          required: true
+          description: >-
+            Opaque identifier of the subscriber's credentials in the AuC, as
+            provisioned in the HSS. The HSS does not interpret it.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9._~-]+$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthenticationVectorRequest'
+      responses:
+        '200':
+          description: Fresh vectors. The list holds between 1 and `count` vectors.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticationVectorResponse'
+        '400':
+          description: The request is malformed (cause `INVALID_REQUEST`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '404':
+          description: The AuC has no credentials for `aucReference` (cause `UNKNOWN_SUBSCRIBER`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '409':
+          description: >-
+            The AuC cannot issue vectors before the UE has re-synchronised, for
+            example after it lost its SQN state (cause `RESYNC_REQUIRED`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        '503':
+          description: The AuC cannot generate vectors at the moment (cause `UNAVAILABLE`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+components:
+  schemas:
+    AvType:
+      type: string
+      enum: [EPS_AKA, IMS_AKA]
+      description: >-
+        EPS_AKA: vectors for E-UTRAN (S6a/S6d), with KASME. IMS_AKA: vectors with
+        CK and IK, used for IMS-AKA (Cx), EAP-AKA and EAP-AKA' (SWx; the HSS derives
+        CK' and IK') and GBA (Zh).
+    AuthenticationVectorRequest:
+      type: object
+      required: [avType]
+      properties:
+        avType:
+          $ref: '#/components/schemas/AvType'
+        count:
+          type: integer
+          minimum: 1
+          maximum: 5
+          default: 1
+          description: Number of vectors requested. The AuC may return fewer, but at least one.
+        servingNetworkName:
+          type: string
+          pattern: '^mnc[0-9]{2,3}\.mcc[0-9]{3}\.3gppnetwork\.org$'
+          example: mnc24.mcc262.3gppnetwork.org
+          description: >-
+            Serving network of the UE. Required for EPS_AKA, where its PLMN identity
+            is the SN id of the KASME derivation (TS 33.401 Annex A.2); ignored for
+            IMS_AKA. The MNC is written with exactly the digits of the PLMN
+            identity (two or three, not zero-padded as in TS 23.003 clause 19.2),
+            because a two-digit and a three-digit MNC give different KASME.
+        resynchronizationInfo:
+          $ref: '#/components/schemas/ResynchronizationInfo'
+    ResynchronizationInfo:
+      type: object
+      required: [rand, auts]
+      properties:
+        rand:
+          $ref: '#/components/schemas/Rand'
+        auts:
+          $ref: '#/components/schemas/Auts'
+    AuthenticationVectorResponse:
+      type: object
+      required: [avType, authenticationVectors]
+      properties:
+        avType:
+          $ref: '#/components/schemas/AvType'
+        authenticationVectors:
+          type: array
+          minItems: 1
+          maxItems: 5
+          description: Vectors of the type given in `avType`, in the order of generation.
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/AvEpsAka'
+              - $ref: '#/components/schemas/AvImsAka'
+    AvEpsAka:
+      type: object
+      required: [rand, xres, autn, kasme]
+      additionalProperties: false
+      properties:
+        rand:
+          $ref: '#/components/schemas/Rand'
+        xres:
+          $ref: '#/components/schemas/Xres'
+        autn:
+          $ref: '#/components/schemas/Autn'
+        kasme:
+          type: string
+          pattern: '^[A-Fa-f0-9]{64}$'
+    AvImsAka:
+      type: object
+      required: [rand, xres, autn, ck, ik]
+      additionalProperties: false
+      properties:
+        rand:
+          $ref: '#/components/schemas/Rand'
+        xres:
+          $ref: '#/components/schemas/Xres'
+        autn:
+          $ref: '#/components/schemas/Autn'
+        ck:
+          type: string
+          pattern: '^[A-Fa-f0-9]{32}$'
+        ik:
+          type: string
+          pattern: '^[A-Fa-f0-9]{32}$'
+    Rand:
+      type: string
+      pattern: '^[A-Fa-f0-9]{32}$'
+    Autn:
+      type: string
+      pattern: '^[A-Fa-f0-9]{32}$'
+    Auts:
+      type: string
+      pattern: '^[A-Fa-f0-9]{28}$'
+    Xres:
+      type: string
+      pattern: '^([A-Fa-f0-9]{2}){4,16}$'
+      description: 4 to 16 octets (TS 33.102 clause 6.3.2).
+    ProblemDetails:
+      type: object
+      description: Problem details per RFC 7807.
+      required: [status, cause]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        cause:
+          type: string
+          enum: [INVALID_REQUEST, UNKNOWN_SUBSCRIBER, RESYNC_REQUIRED, UNAVAILABLE]

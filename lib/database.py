@@ -22,6 +22,7 @@ import uuid
 import socket
 import pprint
 import S6a_crypt
+import external_auc
 from databaseSchema import DatabaseSchema
 from baseModels import SubscriberInfo, LocationInfo2G
 from gsup.protocol.ipa_peer import IPAPeerRole
@@ -48,6 +49,11 @@ def geored_check_updated_endpoints(config):
                 except:
                     print(f"Error reading updated endpoints from {update_file}")
     return config.get('geored', {}).get('endpoints', [])
+
+# Columns of the auc table that are never shown again once written: not in
+# API answers, the operation log, webhooks or log files.
+AUC_SECRET_COLUMNS = ('opc', 'ki', 'des', 'kid', 'psk', 'adm1')
+REDACTED = 'redacted'
 
 Base = declarative_base()
 
@@ -84,8 +90,8 @@ class APN(Base):
 class AUC(Base):
     __tablename__ = 'auc'
     auc_id = Column(Integer, primary_key = True, doc='Unique ID of AuC entry')
-    ki = Column(String(32), doc='SIM Key - Authentication Key - Ki', nullable=False)
-    opc = Column(String(32), doc='SIM Key - Network Operators key OPc', nullable=False)
+    ki = Column(String(32), doc='SIM Key - Authentication Key - Ki (not needed with auth_backend external)')
+    opc = Column(String(32), doc='SIM Key - Network Operators key OPc (not needed with auth_backend external)')
     amf = Column(String(4), doc='Authentication Management Field', nullable=False)
     sqn = Column(BigInteger, default=1, doc='Authentication sequence number, 1 when created without one (a NULL SQN failed every vector request, volte.io KI-251)')
     iccid = Column(String(20), unique=True, doc='Integrated Circuit Card Identification Number')
@@ -107,6 +113,8 @@ class AUC(Base):
     misc2 = Column(String(128), doc='For misc data storage 2')
     misc3 = Column(String(128), doc='For misc data storage 3')
     misc4 = Column(String(128), doc='For misc data storage 4')
+    auth_backend = Column(String(16), doc='Where the authentication vectors come from: local, external, or empty for the default of the deployment (hss.auth_backend)')
+    auc_reference = Column(String(128), doc='Identifier of the credentials in the external AuC (auth_backend external)')
     last_modified = Column(String(100), default=datetime.datetime.now(tz=timezone.utc), doc='Timestamp of last modification')
     operation_logs = relationship("AUC_OPERATION_LOG", back_populates="auc")
     
@@ -589,7 +597,11 @@ class Database:
         count = session.query(OPERATION_LOG_BASE).count()
 
         # Combine all changes into a single string with their types
-        changes_string = '\r\n\r\n'.join(f"{column_name}: [{type(old_value).__name__}] {old_value} ----> [{type(new_value).__name__}] {new_value}" for column_name, old_value, new_value in changes)
+        # Keys of the auc table are not written to the log; a rollback cannot restore them.
+        changes_string = '\r\n\r\n'.join(
+            f"{column_name}: [{REDACTED}] *** ----> [{REDACTED}] ***" if table_name == 'auc' and column_name in AUC_SECRET_COLUMNS
+            else f"{column_name}: [{type(old_value).__name__}] {old_value} ----> [{type(new_value).__name__}] {new_value}"
+            for column_name, old_value, new_value in changes)
 
         # Do not use the nasty "or" expression, item_id may be 0
         if item_id is None:
@@ -653,11 +665,14 @@ class Database:
                     changes = []
                     for attr in class_mapper(obj.__class__).column_attrs:
                         hist = get_history(obj, attr.key)
-                        self.logTool.log(service='Database', level='debug', message=f"History {hist}", redisClient=self.redisMessaging)
+                        secret = obj.__table__.name == 'auc' and attr.key in AUC_SECRET_COLUMNS
+                        if not secret:
+                            self.logTool.log(service='Database', level='debug', message=f"History {hist}", redisClient=self.redisMessaging)
                         if hist.has_changes() and hist.added and hist.deleted:
                             old_value, new_value = hist.deleted[0], hist.added[0]
-                            self.logTool.log(service='Database', level='debug', message=f"Old Value {old_value}", redisClient=self.redisMessaging)
-                            self.logTool.log(service='Database', level='debug', message=f"New Value {new_value}", redisClient=self.redisMessaging)
+                            if not secret:
+                                self.logTool.log(service='Database', level='debug', message=f"Old Value {old_value}", redisClient=self.redisMessaging)
+                                self.logTool.log(service='Database', level='debug', message=f"New Value {new_value}", redisClient=self.redisMessaging)
                             changes.append((attr.key, old_value, new_value))
                             continue
 
@@ -746,6 +761,9 @@ class Database:
 
                     # Extract type and value
                     old_type_str, old_value_repr = old_value_str[1:-1].split("] ", 1)
+                    if old_type_str == REDACTED:
+                        # Keys are not in the log: the current value stays.
+                        continue
                     old_value = self.str_to_type(old_type_str, old_value_repr)
 
                     # Revert the change
@@ -774,11 +792,12 @@ class Database:
 
                     # Extract type and value
                     old_type_str, old_value_repr = old_value_str[1:].split("] ", 1)
-                    self.logTool.log(service='Database', level='error', message=f"running str_to_type for: {str(old_type_str)}, {str(old_value_repr)}", redisClient=self.redisMessaging)
+                    if old_type_str == REDACTED:
+                        return (f"Error: Cannot roll back the deletion of item {last_operation.item_id} in "
+                                f"{last_operation.table_name.upper()} table: its keys are not kept in the operation log. Create it again.")
                     old_value = self.str_to_type(old_type_str, old_value_repr)
 
                     old_values_dict[column_name] = old_value
-                self.logTool.log(service='Database', level='error', message="old_value_dict: " + str(old_values_dict), redisClient=self.redisMessaging)
 
                 if not target_item:
                     try:
@@ -849,6 +868,9 @@ class Database:
 
                     # Extract type and value
                     old_type_str, old_value_repr = old_value_str[1:-1].split("] ", 1)
+                    if old_type_str == REDACTED:
+                        # Keys are not in the log: the current value stays.
+                        continue
                     old_value = self.str_to_type(old_type_str, old_value_repr)
 
                     # Revert the change
@@ -877,11 +899,12 @@ class Database:
 
                     # Extract type and value
                     old_type_str, old_value_repr = old_value_str[1:].split("] ", 1)
-                    self.logTool.log(service='Database', level='error', message=f"running str_to_type for: {str(old_type_str)}, {str(old_value_repr)}", redisClient=self.redisMessaging)
+                    if old_type_str == REDACTED:
+                        return (f"Error: Cannot roll back the deletion of item {last_operation.item_id} in "
+                                f"{last_operation.table_name.upper()} table: its keys are not kept in the operation log. Create it again.")
                     old_value = self.str_to_type(old_type_str, old_value_repr)
 
                     old_values_dict[column_name] = old_value
-                self.logTool.log(service='Database', level='error', message="old_value_dict: " + str(old_values_dict), redisClient=self.redisMessaging)
 
                 if not target_item:
                     try:
@@ -1066,6 +1089,8 @@ class Database:
 
         webhookHeaders = {'Content-Type': 'application/json', 'Referer': socket.gethostname()}
 
+        if any(name in objectData for name in AUC_SECRET_COLUMNS):
+            objectData = self.Sanitize_Keys(dict(objectData))
         webhook['body'] = self.Sanitize_Datetime(objectData)
         webhook['headers'] = webhookHeaders
         webhook['operation'] = operation
@@ -1087,7 +1112,7 @@ class Database:
         return result
 
     def Sanitize_Keys(self, result):
-        names_to_strip = ['opc', 'ki', 'des', 'kid', 'psk', 'adm1']
+        names_to_strip = AUC_SECRET_COLUMNS
         for name_to_strip in names_to_strip:
             try:
                 result.pop(name_to_strip)
@@ -1226,7 +1251,7 @@ class Database:
         return final_result_list
 
     def UpdateObj(self, obj_type, json_data, obj_id, disable_logging=False, operation_id=None):
-        self.logTool.log(service='Database', level='debug', message=f"Called UpdateObj() for type {obj_type} id {obj_id} with JSON data: {json_data} and operation_id: {operation_id}", redisClient=self.redisMessaging)
+        self.logTool.log(service='Database', level='debug', message=f"Called UpdateObj() for type {obj_type} id {obj_id} with JSON data: {self.Sanitize_Keys(dict(json_data))} and operation_id: {operation_id}", redisClient=self.redisMessaging)
         Session = sessionmaker(bind=self.engine)
         session = Session()
         obj_type_str = str(obj_type.__table__.name).upper()
@@ -1294,7 +1319,7 @@ class Database:
 
 
     def CreateObj(self, obj_type, json_data, disable_logging=False, operation_id=None):
-        self.logTool.log(service='Database', level='debug', message="Called CreateObj to create " + str(obj_type) + " with value: " + str(json_data), redisClient=self.redisMessaging)
+        self.logTool.log(service='Database', level='debug', message="Called CreateObj to create " + str(obj_type) + " with value: " + str(self.Sanitize_Keys(dict(json_data))), redisClient=self.redisMessaging)
         last_modified_value = datetime.datetime.now(tz=datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S') + 'Z'
         json_data["last_modified"] = last_modified_value  # set last_modified value in json_data
         newObj = obj_type(**json_data)
@@ -1369,7 +1394,7 @@ class Database:
         result = self.Sanitize_Datetime(result)
         result.pop('_sa_instance_state')
 
-        self.logTool.log(service='Database', level='debug', message="Got back result: " + str(result), redisClient=self.redisMessaging)
+        self.logTool.log(service='Database', level='debug', message="Got back result: " + str(self.Sanitize_Keys(dict(result))), redisClient=self.redisMessaging)
         self.safe_close(session)
         return result
 
@@ -1833,6 +1858,9 @@ class Database:
         # KI-251), starts at 1 like a new one: int(None) failed every request.
         if key_data.get('sqn') is None:
             key_data['sqn'] = 1
+        # A record of the external backend may hold no keys.
+        if key_data.get('ki') is None or (key_data.get('opc') is None and action not in ("2g3g", "Digest-MD5")):
+            raise external_auc.Unavailable("AuC record " + str(auc_id) + " holds no keys for local vector generation")
         vector_dict = {}
         
         if action == "air":
@@ -1912,7 +1940,6 @@ class Database:
 
         elif action == "Digest-MD5":
             self.logTool.log(service='Database', level='debug', message="Generating Digest-MD5 Auth vectors", redisClient=self.redisMessaging)
-            self.logTool.log(service='Database', level='debug', message="key_data: " + str(key_data), redisClient=self.redisMessaging)
             nonce = uuid.uuid4().hex
             #nonce = "beef4d878f2642ed98afe491b943ca60"
             vector_dict['nonce'] = nonce
@@ -1920,6 +1947,74 @@ class Database:
             return vector_dict
         else:
             self.logTool.log(service='Database', level='error', message="Invalid action: " + str(action), redisClient=self.redisMessaging)
+
+    def get_auth_vectors(self, auc_id, action, **kwargs):
+        """Authentication vectors for one AuC record: the one entry point of
+        S6a, Cx, SWx, Zh, GSUP and the API.
+
+        Takes the actions and arguments of Get_Vectors_AuC and returns the same
+        shapes. With count=N the action "air" returns a list of up to N vectors.
+        The vectors are computed here (Get_Vectors_AuC) or fetched from the
+        external AuC, depending on the backend of the record. Raises an
+        external_auc.AucError when there are no vectors to return.
+        """
+        count = kwargs.pop('count', None)
+        if external_auc.settings(config) is None:
+            return self._local_auth_vectors(auc_id, action, count, kwargs)
+        key_data = self.GetObj(AUC, auc_id)
+        if external_auc.resolve_backend(key_data, config) != "external":
+            return self._local_auth_vectors(auc_id, action, count, kwargs)
+
+        pending = self.__dict__.setdefault('_auc_resync', {})
+        if action == "sqn_resync":
+            # Sent to the AuC with the vector request that follows in the same
+            # Diameter request.
+            rand = kwargs['rand']
+            rand = rand.hex() if isinstance(rand, (bytes, bytearray)) else str(rand)
+            pending[auc_id] = (time.monotonic(), rand, str(kwargs['auts']))
+            return
+        resync = pending.pop(auc_id, None)
+        resync = resync[1:] if resync and time.monotonic() - resync[0] < 10 else None
+        try:
+            if action not in ("air", "sip_auth"):
+                raise external_auc.Unsupported("action " + str(action) + " needs the subscriber key, which the external AuC does not disclose")
+            if not key_data.get('auc_reference'):
+                raise external_auc.UnknownSubscriber("AuC record " + str(auc_id) + " has the external backend but no auc_reference")
+            if action == "air":
+                vectors = self._external_auc().get(key_data['auc_reference'], "EPS_AKA", count or 1,
+                                                   external_auc.serving_network_name(kwargs['plmn']), resync)
+                return vectors if count is not None else vectors[0]
+            vector = self._external_auc().get(key_data['auc_reference'], "IMS_AKA", 1, None, resync)[0]
+            return {'SIP_Authenticate': binascii.unhexlify(vector['rand'] + vector['autn']),
+                    'xres': binascii.unhexlify(vector['xres']),
+                    'ck': binascii.unhexlify(vector['ck']),
+                    'ik': binascii.unhexlify(vector['ik'])}
+        except external_auc.Unavailable as error:
+            has_keys = bool(key_data.get('ki')) and bool(key_data.get('opc'))
+            if external_auc.settings(config)['on_failure'] != "fallback_local" or not has_keys:
+                raise
+            self.logTool.log(service='Database', level='error', message="External AuC unavailable (" + str(error) + "), computing vectors LOCALLY for auc_id " + str(auc_id) + " (hss.external_auc.on_failure: fallback_local)", redisClient=self.redisMessaging)
+            self._auc_metric("auc_fallbacks_total", "counter", "inc", 1, {}, "Vector requests answered from local keys because the external AuC was unavailable")
+            if resync:
+                self.Get_Vectors_AuC(auc_id, "sqn_resync", rand=binascii.unhexlify(resync[0]), auts=resync[1])
+            return self._local_auth_vectors(auc_id, action, count, kwargs)
+
+    def _local_auth_vectors(self, auc_id, action, count, kwargs):
+        if count is None:
+            return self.Get_Vectors_AuC(auc_id, action, **kwargs)
+        return [self.Get_Vectors_AuC(auc_id, action, **kwargs) for _ in range(count)]
+
+    def _external_auc(self):
+        if self.__dict__.get('_external_auc_backend') is None:
+            self._external_auc_backend = external_auc.ExternalAuc(
+                external_auc.settings(config), metric=self._auc_metric,
+                log=lambda level, message: self.logTool.log(service='Database', level=level, message=message, redisClient=self.redisMessaging))
+        return self._external_auc_backend
+
+    def _auc_metric(self, name, metric_type, action, value, labels, help_text):
+        self.redisMessaging.sendMetric(serviceName='hss', metricName=name, metricType=metric_type, metricAction=action,
+                                       metricValue=value, metricLabels=labels, metricHelp=help_text, metricExpiry=60,
+                                       usePrefix=True, prefixHostname=self.hostname, prefixServiceName='metric')
 
     def Get_Gsup_SubscriberInfo(self, imsi: str) -> SubscriberInfo:
         subscriber = self.Get_Subscriber(imsi=imsi)
@@ -1998,7 +2093,8 @@ class Database:
 
     def Update_AuC(self, auc_id, sqn=1, propagate=True):
         self.logTool.log(service='Database', level='debug', message=f"Updating AuC record for ID: {auc_id}", redisClient=self.redisMessaging)
-        self.logTool.log(service='Database', level='debug', message=self.UpdateObj(AUC, {'sqn': sqn}, auc_id, True), redisClient=self.redisMessaging)
+        # The result is the whole record, keys included: not for the log.
+        self.UpdateObj(AUC, {'sqn': sqn}, auc_id, True)
 
         if propagate:
             if config['geored'].get('enabled', False) == True:

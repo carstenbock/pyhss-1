@@ -79,7 +79,7 @@ When `SWx_enabled` is `False`, PyHSS does **not** advertise Application-Id
 | User-Name                         | 1             | M        | NAI per TS 23.003 §19.3.2 (prefix `0` = EAP-AKA, `6` = EAP-AKA') |
 | SIP-Auth-Data-Item                | 612 (10415)   | M        | grouped |
 | ├─ SIP-Authentication-Scheme      | 608 (10415)   | M        | `"EAP-AKA"` or `"EAP-AKA'"` |
-| ├─ SIP-Authorization              | 610 (10415)   | O        | AUTS for re-sync (not yet implemented) |
+| ├─ SIP-Authorization              | 610 (10415)   | O        | RAND and AUTS for re-synchronisation |
 | SIP-Number-Auth-Items             | 607 (10415)   | M        | requested number of vectors |
 | Access-Network-Identifier (ANID)  | 1263 (10415)  | C        | required for EAP-AKA' |
 | Visited-Network-Identifier        | 600 (10415)   | O        | |
@@ -230,8 +230,6 @@ codes in `Experimental-Result`. The SWx-specific 5xxx codes defined in TS
 
 ## Current Limitations
 
-- **AUTS re-sync:** MAR containing `SIP-Authorization (AUTS)` is not yet
-  used to resynchronise SQN; a fresh vector is returned instead.
 - **Pseudonym / fast-reauth NAIs** (`2/3/4/5/7` leading digit) are
   rejected — there is no AuC pseudonym store yet.
 - **AAA-Server binding** lives in Redis, not the RDBMS; it will therefore

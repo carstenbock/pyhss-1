@@ -73,7 +73,7 @@ class MetricService:
         Collects queued metrics from redis, and exposes them using prometheus_client.
         """
         try:
-            actions = {'inc': 'inc', 'dec': 'dec', 'set':'set'}
+            actions = {'inc': 'inc', 'dec': 'dec', 'set':'set', 'observe': 'observe'}
             prometheusTypes = {'counter': Counter, 'gauge': Gauge, 'histogram': Histogram, 'summary': Summary}
 
             metric = self.redisMessaging.redisClient.blpop(self.metricKeys)[1].decode()

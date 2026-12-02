@@ -15,6 +15,7 @@ import ipaddress
 from typing import Optional
 import jinja2
 import gba_guss
+import external_auc
 from database import Database, APN, ROAMING_NETWORK, ROAMING_RULE, EMERGENCY_SUBSCRIBER, IMS_SUBSCRIBER, geored_check_updated_endpoints, IFC_TEMPLATE
 from database import ims_registration_state, IMS_NOT_REGISTERED, IMS_REGISTERED, IMS_UNREGISTERED, RESTORATION_INFO_KEEP
 from messaging import RedisMessaging
@@ -3105,7 +3106,7 @@ class Diameter:
                         rand = str(sub_avp['misc_data'])[:32]
                         rand = binascii.unhexlify(rand)
                         #Calculate correct SQN
-                        self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "sqn_resync", auts=auts, rand=rand)
+                        self.database.get_auth_vectors(subscriber_details['auc_id'], "sqn_resync", auts=auts, rand=rand)
 
                     #Get number of requested vectors
                     if sub_avp['avp_code'] == 1410:
@@ -3117,10 +3118,17 @@ class Diameter:
 
             self.logTool.log(service='HSS', level='debug', message="Generating " + str(requested_vectors) + " vectors as requested", redisClient=self.redisMessaging)
             eutranvector_complete = ''
-            while requested_vectors != 0:
+            plmn = self.get_avp_data(avps, 1407)[0]                                                     #Get PLMN from request
+            try:
+                # The external AuC returns at most 5 vectors per request; fewer
+                # than requested is allowed (TS 29.272 section 5.2.3.1.3).
+                vector_list = self.database.get_auth_vectors(subscriber_details['auc_id'], "air", plmn=plmn, count=requested_vectors)
+            except external_auc.AucError as error:
+                self.logTool.log(service='HSS', level='error', message="S6a AIR: no vectors for IMSI " + str(imsi) + ": " + str(error), redisClient=self.redisMessaging)
+                return self.auc_error_answer(error, packet_vars, avps, 318, 16777251)
+            requested_vectors = len(vector_list)
+            for vector_dict in vector_list:
                 self.logTool.log(service='HSS', level='debug', message="Generating vector number " + str(requested_vectors), redisClient=self.redisMessaging)
-                plmn = self.get_avp_data(avps, 1407)[0]                                                     #Get PLMN from request
-                vector_dict = self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "air", plmn=plmn)
                 eutranvector = ''                                                                           #This goes into the payload of AVP 10415 (Authentication info)
                 eutranvector += self.generate_vendor_avp(1419, "c0", 10415, self.int_to_hex(requested_vectors, 4))
                 eutranvector += self.generate_vendor_avp(1447, "c0", 10415, vector_dict['rand'])                                #And is made up of other AVPs joined together with RAND
@@ -4370,7 +4378,7 @@ class Diameter:
                 auts = str(sub_avp_612['misc_data'])[32:]
                 rand = str(sub_avp_612['misc_data'])[:32]
                 rand = binascii.unhexlify(rand)
-                self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "sqn_resync", auts=auts, rand=rand)
+                self.database.get_auth_vectors(subscriber_details['auc_id'], "sqn_resync", auts=auts, rand=rand)
                 self.logTool.log(service='HSS', level='debug', message="Resynced SQN in DB", redisClient=self.redisMessaging)
                 self.redisMessaging.sendMetric(serviceName='diameter', metricName='prom_diam_auth_event_count',
                                                 metricType='counter', metricAction='inc', 
@@ -4399,7 +4407,11 @@ class Diameter:
         #Determine Vectors to Generate
         if auth_scheme == "Digest-MD5":
             self.logTool.log(service='HSS', level='debug', message="Generating MD5 Challenge", redisClient=self.redisMessaging)
-            vector_dict = self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "Digest-MD5", username=imsi, plmn=plmn)
+            try:
+                vector_dict = self.database.get_auth_vectors(subscriber_details['auc_id'], "Digest-MD5", username=imsi, plmn=plmn)
+            except external_auc.AucError as error:
+                self.logTool.log(service='HSS', level='error', message="Cx MAR: no SIP Digest data for IMSI " + str(imsi) + ": " + str(error), redisClient=self.redisMessaging)
+                return self.auc_error_answer(error, packet_vars, avps, 303, 16777216)
             avp_SIP_Item_Number = self.generate_vendor_avp(613, "c0", 10415, format(int(0),"x").zfill(8))
             avp_SIP_Authentication_Scheme = self.generate_vendor_avp(608, "c0", 10415, str(binascii.hexlify(b'Digest-MD5'),'ascii'))
             #Nonce
@@ -4409,8 +4421,11 @@ class Diameter:
             auth_data_item = avp_SIP_Item_Number + avp_SIP_Authentication_Scheme + avp_SIP_Authenticate + avp_SIP_Authorization
         else:
             self.logTool.log(service='HSS', level='debug', message="Generating AKA-MD5 Auth Challenge", redisClient=self.redisMessaging)
-            vector_dict = self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "sip_auth", plmn=plmn)
-        
+            try:
+                vector_dict = self.database.get_auth_vectors(subscriber_details['auc_id'], "sip_auth", plmn=plmn)
+            except external_auc.AucError as error:
+                self.logTool.log(service='HSS', level='error', message="Cx MAR: no vectors for IMSI " + str(imsi) + ": " + str(error), redisClient=self.redisMessaging)
+                return self.auc_error_answer(error, packet_vars, avps, 303, 16777216)
 
             #diameter.3GPP-SIP-Auth-Data-Items:
 
@@ -4437,6 +4452,42 @@ class Diameter:
         
         response = self.generate_diameter_packet("01", "40", 303, 16777216, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)     #Generate Diameter packet
         return response
+
+    def auc_error_answer(self, error, packet_vars, avps, command_code, application_id):
+        """Answer to S6a AIR, Cx MAR or SWx MAR when there are no vectors.
+
+        The AuC does not know the subscriber: DIAMETER_ERROR_USER_UNKNOWN (5001).
+        The scheme needs the key itself (SIP Digest with the external AuC):
+        DIAMETER_ERROR_AUTH_SCHEME_NOT_SUPPORTED (5006, TS 29.229 section 6.2.2).
+        No vectors at the moment: DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE (4181,
+        TS 29.272 section 7.4.4.1) on S6a and SWx. TS 29.229 has no such code,
+        so Cx answers DIAMETER_TOO_BUSY (3004, RFC 6733 section 7.1.3) and the
+        S-CSCF may try again.
+        SPEC-DEVIATION: TS 29.273 section 8.2.3 -- 4181 is defined in TS 29.272
+        for S6a; its use on SWx is not confirmed by TS 29.273. A transient
+        failure lets the AAA server tell an AuC outage from a rejected user.
+        """
+        avp = self.generate_avp(263, 40, self.get_avp_data(avps, 263)[0])                                #Session-ID
+        avp += self.generate_avp(260, 40, "000001024000000c" + format(int(application_id),"x").zfill(8) + "0000010a4000000c000028af")   #Vendor-Specific-Application-ID
+        avp += self.generate_avp(277, 40, "00000001")                                                    #Auth-Session-State
+        avp += self.generate_avp(264, 40, self.OriginHost)                                               #Origin-Host
+        avp += self.generate_avp(296, 40, self.OriginRealm)                                              #Origin-Realm
+        flags = "40"
+        if isinstance(error, external_auc.UnknownSubscriber):
+            experimental_code = 5001
+        elif isinstance(error, external_auc.Unsupported):
+            experimental_code = 5006
+        elif application_id == 16777216:
+            experimental_code = None
+            avp += self.generate_avp(268, 40, self.int_to_hex(3004, 4))                                  #Result-Code: DIAMETER_TOO_BUSY
+            flags = "60"                                                                                 #Error bit: protocol error
+        else:
+            experimental_code = 4181
+        if experimental_code is not None:
+            experimental_result = self.generate_vendor_avp(266, 40, 10415, "")
+            experimental_result += self.generate_avp(298, 40, self.int_to_hex(experimental_code, 4))
+            avp += self.generate_avp(297, 40, experimental_result)
+        return self.generate_diameter_packet("01", flags, command_code, application_id, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)
 
     #Generate a Generic error handler with Result Code as input
     def Respond_ResultCode(self, packet_vars, avps, result_code):
@@ -4620,7 +4671,7 @@ class Diameter:
                     auts = str(sub_avp_612['misc_data'])[32:]
                     rand = str(sub_avp_612['misc_data'])[:32]
                     rand = binascii.unhexlify(rand)
-                    self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "sqn_resync", auts=auts, rand=rand)
+                    self.database.get_auth_vectors(subscriber_details['auc_id'], "sqn_resync", auts=auts, rand=rand)
                     self.logTool.log(service='HSS', level='debug', message="SWx MAR: resynced SQN for IMSI " + str(imsi), redisClient=self.redisMessaging)
         except:
             pass
@@ -4628,7 +4679,11 @@ class Diameter:
         self.logTool.log(service='HSS', level='debug', message="SWx MAR: generating " + auth_scheme + " vectors for IMSI " + str(imsi), redisClient=self.redisMessaging)
 
         # Generate auth vectors — SWx uses sip_auth (same as Cx) to get RAND/AUTN/XRES/CK/IK
-        vector_dict = self.database.Get_Vectors_AuC(subscriber_details['auc_id'], "sip_auth", plmn=plmn)
+        try:
+            vector_dict = self.database.get_auth_vectors(subscriber_details['auc_id'], "sip_auth", plmn=plmn)
+        except external_auc.AucError as error:
+            self.logTool.log(service='HSS', level='error', message="SWx MAR: no vectors for IMSI " + str(imsi) + ": " + str(error), redisClient=self.redisMessaging)
+            return self.auc_error_answer(error, packet_vars, avps, 303, 16777265)
 
         if auth_scheme == "EAP-AKA'":
             # TS 29.273 section 8.2.2.1: for EAP-AKA' the answer carries CK' and IK',
@@ -7448,7 +7503,11 @@ class Diameter:
                                 redisClient=self.redisMessaging)
                 return self.Respond_ResultCode(packet_vars, avps, 4181)
 
-            vectors = self.database.Get_Vectors_AuC(auc_id, "sip_auth", plmn=plmn)
+            try:
+                vectors = self.database.get_auth_vectors(auc_id, "sip_auth", plmn=plmn)
+            except external_auc.UnknownSubscriber as error:
+                self.logTool.log(service='HSS', level='error', message=f"Zh MAR: no vectors for IMSI {imsi}: {error}", redisClient=self.redisMessaging)
+                return self.Respond_ResultCode(packet_vars, avps, 5001)
             sip_authenticate = vectors['SIP_Authenticate']   # RAND || AUTN
             rand = sip_authenticate[:16]
             autn = sip_authenticate[16:]

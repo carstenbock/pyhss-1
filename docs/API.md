@@ -380,6 +380,13 @@ curl 'http://hssip:8080/apn/1'
 | `GET /auc/aka/vector_count/<count>/imsi/<imsi>` | Generate `<count>` EPS-AKA vectors |
 | `GET /auc/aka/resync/imsi/<imsi>/auts/<auts>/rand/<rand>` | Re-synchronise SQN using AUTS |
 
+An AuC entry holds the keys (`ki`, `opc`) or, when the vectors come from an
+external AuC ([external_auc.md](external_auc.md)), `auth_backend: "external"`
+and an `auc_reference`; `auth_backend` empty means the default of the HSS
+(`hss.auth_backend`). The API refuses an entry that has neither keys nor a
+reference. The three vector endpoints answer `409` for an entry of the
+external AuC.
+
 ```shell
 # Generate 3 EPS-AKA authentication vectors for an IMSI
 curl 'http://hssip:8080/auc/aka/vector_count/3/imsi/001010000000001'

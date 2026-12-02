@@ -1,3 +1,5 @@
 pytest
 pytest-env
 sqlglot
+fastapi
+uvicorn

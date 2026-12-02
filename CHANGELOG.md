@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- External AuC: authentication vectors can be fetched from an external
+  Authentication Centre over the AuC Vector Service API v1
+  (`docs/auc-vector-service-v1.yaml`: REST/JSON, HTTPS with mutual TLS)
+  instead of being computed from K and OPc. Off by default
+  (`hss.external_auc.enabled`); the backend is chosen per AuC record
+  (`auth_backend`: `local`, `external`, or empty for `hss.auth_backend`), and
+  an external record holds an `auc_reference` instead of keys. Used by S6a
+  AIR, Cx MAR, SWx MAR and Zh MAR through the new single entry point
+  `Database.get_auth_vectors`. Optional per-subscriber vector pool with
+  background refill (`hss.external_auc.pool`), one retry on a failed connect
+  only, `on_failure: fail | fallback_local`, and the metrics
+  `auc_requests_total`, `auc_latency_seconds`, `auc_pool_depth`,
+  `auc_fallbacks_total` and `auc_failures_total`. The options can also be set
+  with the environment variables `AUTH_BACKEND` and `EXTERNAL_AUC_*`. SIP
+  Digest, 2G/3G vectors (GSUP) and the vector endpoints of the API are not
+  available for an external record (volte.io ADR-0071).
+- Mock AuC (`mock_auc/`): a FastAPI reference server of the AuC Vector
+  Service API with Milenage test keys, re-synchronisation with MAC-S check
+  and mutual TLS, with its own Dockerfile and requirements.
+- Metric service: the action `observe`, so histograms and summaries can be
+  recorded.
+
+### Changed
+
+- Database schema version 9: `auc.auth_backend` and `auc.auc_reference`;
+  `auc.ki` and `auc.opc` allow NULL (not on an upgraded SQLite database,
+  which cannot alter a column).
+- The API refuses an AuC record (`PUT /auc/`, `PATCH /auc/<id>`, bulk create)
+  that has neither `ki` and `opc` nor an `auc_reference`, or whose
+  `auth_backend` does not fit its content, with `400`.
+- A failed vector generation is answered: S6a AIA and SWx MAA with
+  Experimental-Result `DIAMETER_AUTHENTICATION_DATA_UNAVAILABLE` (4181), Cx
+  MAA with Result-Code `DIAMETER_TOO_BUSY` (3004). Before, the S6a AIR got no
+  answer at all and Cx/SWx got 5012.
+- An S6a AIR asks for all requested vectors in one call of
+  `get_auth_vectors`.
+
 ### Fixed
 
 - Provisioning API: a lookup of a record that does not exist answers `404`
@@ -16,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `null`, because `handle_exception` had no return for a `ValueError`
   that none of its patterns matched (volte.io KI-352). Any other unmatched
   `ValueError` is now a `400` with the message as `reason`.
+- AuC keys are write-only everywhere (volte.io KI-361): `ki`, `opc`, `des`,
+  `kid`, `psk` and `adm1` no longer appear in the answer to `PUT /auc/`, in
+  the operation log (and `GET /operation_logs/...`), in webhooks, in debug
+  logs or in the Redis table dump of the database service. Schema upgrade 9
+  redacts the rows already in the operation log. A rollback of an AuC delete
+  from the operation log is refused, a rollback of an AuC update keeps the
+  current key.
 
 ## [2.0.2] - 2026-11-12
 

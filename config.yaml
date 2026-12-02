@@ -148,6 +148,45 @@ hss:
   # Zn-Interface connects BSF (Bootstrapping Server Function) to HSS
   # According to 3GPP TS 29.109
   Zn_enabled: True
+
+  # Where the authentication vectors of a subscriber come from, unless its AuC
+  # record says otherwise (auc.auth_backend): "local" computes them from K and
+  # OPc in this database, "external" fetches them from the external AuC below.
+  auth_backend: "local"
+
+  # External Authentication Centre (AuC Vector Service API v1, see
+  # docs/auc-vector-service-v1.yaml). While disabled, every subscriber uses the
+  # local backend whatever its record says.
+  external_auc:
+    enabled: False
+    # Base URL of the AuC, https only.
+    url: "https://auc.example.org"
+    # Mutual TLS: certificate and key this HSS presents, CA that signed the AuC's certificate.
+    tls_cert: "/etc/pyhss/auc/tls.crt"
+    tls_key: "/etc/pyhss/auc/tls.key"
+    tls_ca: "/etc/pyhss/auc/ca.crt"
+    # Seconds to wait for the answer, and for the connection. A request is
+    # repeated once when no connection came about, never after that.
+    timeout: 2.0
+    connect_timeout: 0.5
+    # AuC unreachable: "fail" rejects the request (S6a/SWx/Zh 4181, Cx 3004).
+    # "fallback_local" computes the vectors here for subscribers that still
+    # have K and OPc in this database, and logs an error each time.
+    on_failure: "fail"
+    # After a failed request the AuC is not tried again for this many seconds:
+    # the Diameter worker is serial and would wait for every request.
+    down_hold_seconds: 5
+    # Vectors kept ready per subscriber, in memory of each HSS process. A
+    # request is answered from the pool; a background thread refills it when
+    # low_water or fewer vectors are left. A re-synchronisation empties it.
+    pool:
+      enabled: False
+      depth: 3
+      low_water: 1
+      # Vectors older than this are dropped unused.
+      max_age_seconds: 600
+      # Upper bound of subscribers with pooled vectors; the longest unused go first.
+      max_subscribers: 100000
   
   # BSF (Bootstrapping Server Function) Parameters
   bsf:

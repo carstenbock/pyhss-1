@@ -20,11 +20,9 @@ def generate_eutran_vector(key, op_c, amf, sqn, plmn):
     CryptoLogger.debug("Generating EUTRAN Vectors")
 
     key = key.encode('utf-8')
-    CryptoLogger.debug("Input K:  " + str(key))
     key = binascii.unhexlify(key)
     
     op_c = op_c.encode('utf-8')
-    CryptoLogger.debug("Input OPc:  " + str(op_c))
     op_c = binascii.unhexlify(op_c)
     
     amf = str(amf)
@@ -67,11 +65,9 @@ def generate_eutran_vector(key, op_c, amf, sqn, plmn):
 def generate_maa_vector(key, op_c, amf, sqn, plmn):
     CryptoLogger.debug("Generating Multimedia Authentication Vector")
     key = key.encode('utf-8')
-    CryptoLogger.debug("Input K:  " + str(key))
     key = binascii.unhexlify(key)
     
     op_c = op_c.encode('utf-8')
-    CryptoLogger.debug("Input OPc:  " + str(op_c))
     op_c = binascii.unhexlify(op_c)
     
     amf = str(amf)
@@ -113,11 +109,9 @@ def generate_maa_vector(key, op_c, amf, sqn, plmn):
 def generate_2g3g_vector(key, op_c, amf, sqn, algo):
     CryptoLogger.debug("Generating 2G/3G Authentication Vector")
     key = key.encode('utf-8')
-    CryptoLogger.debug("Input K:  " + str(key))
     key = binascii.unhexlify(key)
 
     op_c = op_c.encode('utf-8')
-    CryptoLogger.debug("Input OPc:  " + str(op_c))
     op_c = binascii.unhexlify(op_c)
 
     amf = str(amf)
@@ -160,11 +154,9 @@ def generate_2g3g_vector(key, op_c, amf, sqn, algo):
 def generate_eap_aka_vector(key, op_c, amf, sqn, plmn):
     CryptoLogger.debug("Generating EAP-AKA Vector")
     key = key.encode('utf-8')
-    CryptoLogger.debug("Input K:  " + str(key))
     key = binascii.unhexlify(key)
     
     op_c = op_c.encode('utf-8')
-    CryptoLogger.debug("Input OPc:  " + str(op_c))
     op_c = binascii.unhexlify(op_c)
     
     amf = str(amf)
@@ -189,11 +181,9 @@ def generate_resync_s6a(key, op_c, amf, auts, rand):
     CryptoLogger.debug("\tInput RAND: " + str(rand))
 
     key = key.encode('utf-8')
-    CryptoLogger.debug("\tInput K:  " + str(key))
     key = binascii.unhexlify(key)
     
     op_c = op_c.encode('utf-8')
-    CryptoLogger.debug("\tInput OPc:  " + str(op_c))
     op_c = binascii.unhexlify(op_c)
 
     auts = auts.encode('utf-8')

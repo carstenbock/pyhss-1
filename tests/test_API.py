@@ -122,6 +122,8 @@ class AUC_Tests(unittest.TestCase):
     'puk1': None,
     'puk2': None,
     'sim_vendor': None,    
+    'auth_backend': None,
+    'auc_reference': None,
     }
 
     def test_B_create_AUC(self):

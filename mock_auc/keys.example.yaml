@@ -1,0 +1,8 @@
+# Key file of the mock AuC. The name of an entry is the aucReference that the
+# HSS has in its AuC record. Test keys only.
+subscribers:
+  test-sim-0001:
+    ki: "465b5ce8b199b49faa5f0a2ee238a6bc"
+    opc: "cd63cb71954a9f4e48a5994e37a02baf"
+    amf: "8000"   # optional, default 8000
+    sqn: 0        # optional start value, default 0

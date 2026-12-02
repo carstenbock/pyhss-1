@@ -31,6 +31,7 @@ from diameter import Diameter
 from messaging import RedisMessaging
 from baseModels import SubscriberInfo
 from version import pyhss_version
+import external_auc
 import database
 from network_control import (
     relay_teardown_domains,
@@ -578,11 +579,35 @@ def auth_before_request():
             return {'Result': 'Unauthorized - Provisioning-Key Invalid'}, 401
     return None
 
+def validate_auc(auc):
+    """Refuse an AuC record that could not authenticate: it needs K and OPc,
+    or the reference of its credentials in the external AuC."""
+    backend = auc.get('auth_backend') or None
+    if backend not in (None,) + external_auc.BACKENDS:
+        raise ValueError(f"auth_backend must be empty or one of: {', '.join(external_auc.BACKENDS)}")
+    has_keys = auc.get('ki') is not None and auc.get('opc') is not None
+    if backend == 'external' and not auc.get('auc_reference'):
+        raise ValueError("auth_backend external needs an auc_reference")
+    if backend == 'local' and not has_keys:
+        raise ValueError("auth_backend local needs ki and opc")
+    if not has_keys and not auc.get('auc_reference'):
+        raise ValueError("An AuC record needs ki and opc, or an auc_reference for the external AuC")
+    reference = auc.get('auc_reference')
+    if reference and not re.fullmatch(r'[A-Za-z0-9._~-]{1,128}', str(reference)):
+        raise ValueError("auc_reference may hold 1 to 128 letters, digits, '.', '_', '~' and '-'")
+
+
 def handle_exception(e):
 
     logTool.log(service='API', level='error', message=f"[API] An error occurred: {e}", redisClient=redisMessaging)
     response_json = {'result': 'Failed'}
 
+    if isinstance(e, external_auc.AucError):
+        # Vectors of a record with the external backend: the key-based
+        # endpoints cannot serve it (409), or the AuC returned none.
+        response_json['reason'] = f'{e.cause}: {e}'
+        codes = {'UNSUPPORTED': 409, 'UNKNOWN_SUBSCRIBER': 404, 'RESYNC_REQUIRED': 409}
+        return response_json, codes.get(e.cause, 503)
     if isinstance(e, sqlalchemy.exc.SQLAlchemyError):
         response_json['reason'] = f'A database integrity error occurred: {e}'
         return response_json, 400
@@ -728,6 +753,7 @@ class PyHSS_AUC_Get(Resource):
             json_data = request.get_json(force=True)
             args = parser.parse_args()
             operation_id = args.get('operation_id', None)
+            validate_auc(dict(databaseClient.GetObj(AUC, auc_id), **json_data))
             auc_data = databaseClient.UpdateObj(AUC, json_data, auc_id, False, operation_id)
             if not insecureAuc:
                 auc_data = databaseClient.Sanitize_Keys(auc_data)
@@ -773,7 +799,10 @@ class PyHSS_AUC(Resource):
             json_data = request.get_json(force=True)
             args = parser.parse_args()
             operation_id = args.get('operation_id', None)
+            validate_auc(json_data)
             data = databaseClient.CreateObj(AUC, json_data, False, operation_id)
+            if not insecureAuc:
+                data = databaseClient.Sanitize_Keys(data)
             return data, 200
         except Exception as E:
             print(E)
@@ -806,7 +835,7 @@ class PyHSS_AUC_Get_EAP_AKA_Vectors(Resource):
             #Get data from AuC
             auc_data = databaseClient.Get_AuC(imsi=imsi)
             plmn = diameterClient.EncodePLMN(mcc=plmn[0:3], mnc=plmn[3:])
-            vector_dict = databaseClient.Get_Vectors_AuC(auc_data['auc_id'], action='eap_aka', plmn=plmn)
+            vector_dict = databaseClient.get_auth_vectors(auc_data['auc_id'], action='eap_aka', plmn=plmn)
             return vector_dict, 200
         except Exception as E:
             print(E)
@@ -820,7 +849,7 @@ class PyHSS_AUC_Get_AKA_Vectors(Resource):
             #Get data from AuC
             auc_data = databaseClient.Get_AuC(imsi=imsi)
             plmn = diameterClient.EncodePLMN(mcc=config['hss']['MCC'], mnc=config['hss']['MNC'])
-            vector_dict = databaseClient.Get_Vectors_AuC(auc_data['auc_id'], action='aka', plmn=plmn, requested_vectors=int(vector_count))
+            vector_dict = databaseClient.get_auth_vectors(auc_data['auc_id'], action='aka', plmn=plmn, requested_vectors=int(vector_count))
             return vector_dict, 200
         except Exception as E:
             print(E)
@@ -833,8 +862,10 @@ class PyHSS_AUC_Get_AKA_Vectors_Resync(Resource):
         try:
             #Get data from AuC
             auc_data = databaseClient.Get_AuC(imsi=imsi)
+            if external_auc.resolve_backend(auc_data, config) == "external":
+                raise external_auc.Unsupported("the external AuC handles re-synchronisation with the vector request")
             rand = binascii.unhexlify(rand)
-            vector_dict = databaseClient.Get_Vectors_AuC(auc_data['auc_id'], action='sqn_resync', auts=auts, rand=rand)
+            vector_dict = databaseClient.get_auth_vectors(auc_data['auc_id'], action='sqn_resync', auts=auts, rand=rand)
             return vector_dict, 200
         except Exception as E:
             print(E)
@@ -1915,6 +1946,7 @@ class PyHSS_OAM_Bulk_Subscribers(Resource):
             msisdn_start = str(json_data.get('msisdn_start', '')).strip()
             if not E164_MSISDN_PATTERN.match(msisdn_start):
                 return {'result': 'Failed', 'reason': "msisdn_start must be a global E.164 number with leading '+'"}, 400
+            validate_auc(json_data.get('auc') or {})
             data = databaseClient.Bulk_Create_Subscribers(
                 imsi_start=json_data.get('imsi_start', ''),
                 msisdn_start=msisdn_start[1:],

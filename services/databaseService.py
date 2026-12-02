@@ -95,6 +95,10 @@ class DatabaseService:
                     records = self.readSession.query(tableObject).all()
                     for record in records:
                         recordDict = dict(record._mapping)
+                        if tableName == 'auc':
+                            # Keys do not leave the database.
+                            for secret in ('opc', 'ki', 'des', 'kid', 'psk', 'adm1'):
+                                recordDict.pop(secret, None)
                         recordJson = json.dumps(recordDict, default=self.sanitizeJson)
                         self.logTool.log(service='Database', level='debug', message=f"[Database] [readDatabase] Updating Cache: {recordJson}", redisClient=self.redisLogMessaging)
                         recordId = primaryKeyName

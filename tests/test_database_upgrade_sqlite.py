@@ -139,11 +139,20 @@ def test_sqlite_upgrade_from_1_0_1(tmpdir, monkeypatch):
     # operation_log.ifc_template_id with ALTER TABLE ADD COLUMN, which cannot add
     # a FOREIGN KEY on SQLite (and the upgrade adds none on other backends
     # either, see KNOWN_ISSUES KI-65). Only these two constraints may be missing
-    # after an upgrade; any other difference still fails.
+    # after an upgrade, besides the NOT NULL below; any other difference still fails.
     sqlite_dump_and_compare_with_latest(
         tmpdir,
-        ignored_lines=("FOREIGN KEY(ifc_template_id) REFERENCES ifc_template (ifc_template_id)",
-                       "FOREIGN KEY(ifc_template_id) REFERENCES ifc_template (ifc_template_id),"),
+        ignored_lines=(
+            "FOREIGN KEY(ifc_template_id) REFERENCES ifc_template (ifc_template_id)",
+            "FOREIGN KEY(ifc_template_id) REFERENCES ifc_template (ifc_template_id),",
+            # Schema upgrade 9 allows NULL in auc.ki and auc.opc (records of the
+            # external AuC hold no keys). SQLite cannot alter a column, so an
+            # upgraded SQLite database keeps NOT NULL there.
+            "ki VARCHAR(32) NOT NULL,",
+            "ki VARCHAR(32),",
+            "opc VARCHAR(32) NOT NULL,",
+            "opc VARCHAR(32),",
+        ),
     )
 
 
