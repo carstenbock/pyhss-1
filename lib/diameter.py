@@ -2089,7 +2089,7 @@ class Diameter:
         self.logTool.log(service='HSS', level='warning', message=f"[diameter.py] [sendCancelLocationOnMmeChange] MME for {imsi} changed from {oldMme} to {newMme}, but no CLR could be sent to {oldMmePeer or oldMme}", redisClient=self.redisMessaging)
         return False
 
-    def deregisterIms(self, imsi=None, msisdn=None) -> bool:
+    def deregisterIms(self, imsi=None, msisdn=None, reason_info=None) -> bool:
         """
         Revokes a given UE's IMS registration, and sends a RTR to the SCSCF (if defined).
         Does not revoke the pgw session, or notify the mme.
@@ -2115,7 +2115,7 @@ class Diameter:
 
             warnings = []
             _send_cx_rtr(self, imsSubscriberDetails, imsi, ims_domain_for_imsi(imsi, _home_plmns(self)),
-                         warnings, self.logTool, self.redisMessaging)
+                         warnings, self.logTool, self.redisMessaging, reason_info=reason_info)
             self.database.Update_Serving_CSCF(imsi=imsi, serving_cscf=None)
             return not warnings
         except Exception as e:
@@ -3218,6 +3218,26 @@ class Diameter:
     # overloaded PCRF, which every such ASR claimed before (helm KI-297).
     ABORT_CAUSE_BEARER_RELEASED = 0
 
+    # Reason-Info of the Cx RTR that follows the end of the IMS bearer session.
+    RTR_REASON_IMS_SESSION_ENDED = "IP-CAN session of the IMS APN ended"
+
+    def gx_ims_session_ended(self, imsi):
+        """The IP-CAN session of the IMS APN ended (Gx CCR-T) while the
+        subscriber was still registered: the UE is gone without a de-REGISTER,
+        e.g. out of coverage, and its contact address no longer exists.
+
+        The P-CSCF learns it from the Rx ASR and this HSS forgets the serving
+        S-CSCF, but the S-CSCF kept the binding until it expired, up to two
+        hours (helm KI-367). It is told with the network-initiated
+        de-registration of TS 29.228 6.1.3 (Cx RTR, handled by the S-CSCF as in
+        TS 24.229 5.4.1.5), which also ends the reg-event subscriptions.
+        A subscriber who de-registered first has no S-CSCF on record, and
+        nothing is sent."""
+        if not self.deregisterIms(imsi=imsi, reason_info=self.RTR_REASON_IMS_SESSION_ENDED):
+            # No RTR went out (no IMS subscriber, or no reachable S-CSCF): the
+            # record is cleared all the same, as before.
+            self.database.Update_Serving_CSCF(imsi=imsi, serving_cscf=None)
+
     # Upon receipt of CCR-Type 3 (Termination), send Rx ASR to every AF subscribed
     # to the IMS signalling bearer. The Gx session and the Rx subscription may be
     # handled by different cluster nodes (each diameter node has its own node-local
@@ -3794,7 +3814,7 @@ class Diameter:
                                 
                             if 'ims' in apn:
                                     try:
-                                        self.database.Update_Serving_CSCF(imsi=imsi, serving_cscf=None)
+                                        self.gx_ims_session_ended(imsi)
                                         self.database.Update_Proxy_CSCF(imsi=imsi, proxy_cscf=None)
                                         self.database.Update_Serving_APN(imsi=imsi, apn=apn, pcrf_session_id=session_id_string, serving_pgw=None, subscriber_routing='')
                                         self.logTool.log(service='HSS', level='debug', message=f"[diameter.py] [Answer_16777238_272] [CCA] Successfully cleared stored IMS state", redisClient=self.redisMessaging)

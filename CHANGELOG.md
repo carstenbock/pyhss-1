@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Gx CCR-T for the IMS APN de-registers a subscriber who is still
+  registered at the S-CSCF with a Cx RTR (TS 29.228 6.1.3, Reason-Info
+  `IP-CAN session of the IMS APN ended`). A UE that vanished without a
+  de-REGISTER was only forgotten by the HSS and released at the P-CSCF (Rx
+  ASR); the S-CSCF kept the binding until it expired (volte.io KI-367).
+
 - Provisioning API: a lookup of a record that does not exist answers `404`
   with `{"result": "Failed", "reason": "Not found"}`. Before, `GET /auc/imsi/`,
   `/subscriber/imsi/`, `/subscriber/msisdn/` and `GET`/`PATCH`/`DELETE` by id

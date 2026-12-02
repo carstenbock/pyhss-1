@@ -311,6 +311,7 @@ def _send_cx_rtr(
     warnings: List[str],
     log_tool=None,
     redis_messaging=None,
+    reason_info: Optional[str] = None,
 ) -> bool:
     serving_scscf_realm = ims_subscriber_info.get("scscf_realm")
     serving_scscf_peer = scscf_diameter_destination(ims_subscriber_info)
@@ -338,6 +339,9 @@ def _send_cx_rtr(
             destinationHost=serving_scscf_peer,
             destinationRealm=serving_scscf_realm,
             publicIdentities=public_identities,
+            # Reason-Info (TS 29.229 6.3.18) is free text for the trace; the
+            # request's own default names an administrative deregistration.
+            **({"reasonInfo": reason_info} if reason_info else {}),
         )
     except Exception as exc:
         msg = f"Cx RTR to serving S-CSCF failed for IMSI {imsi}: {exc}"
