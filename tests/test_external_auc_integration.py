@@ -474,3 +474,12 @@ def test_swx_disabled_subscriber_is_unable_to_comply(hss):
     packet_vars, avps = hss.decode_diameter_packet(bytes.fromhex(packet))
     _, avps = answer_avps(hss, hss.Answer_16777265_301(packet_vars, avps))
     assert result_code(hss, avps) == 5012
+
+
+def test_cx_mar_for_a_disabled_subscriber_is_unable_to_comply(hss):
+    # TS 29.228 clause 6.3.1: a case the clause does not list is
+    # DIAMETER_UNABLE_TO_COMPLY and no authentication information is returned.
+    hss.database.UpdateObj(SUBSCRIBER, {"enabled": False}, 1)
+    _, avps = mar(hss, IMSI_EXTERNAL, 16777216, "Digest-AKAv1-MD5")
+    assert result_code(hss, avps) == 5012 and experimental_result(hss, avps) is None
+    assert not [avp for avp in avps if avp["avp_code"] == 612]

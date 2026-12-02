@@ -301,11 +301,14 @@ def test_unknown_user_is_a_cx_error_of_the_cx_application(hss):
 @pytest.mark.parametrize("assignment_type", [1, 2, 3])
 def test_disabled_subscriber_gets_no_profile(hss, assignment_type):
     """UNREGISTERED_USER downloads the profile like a registration does, so a
-    blocked subscriber must not get it that way either."""
+    blocked subscriber must not get it that way either. TS 29.228 clause
+    6.1.2.1 names no authorization rejection for the SAR, so the answer is
+    DIAMETER_UNABLE_TO_COMPLY; 5003 belongs to the UAR (clause 6.1.1.1)."""
     subscriber = hss.database.Get_Subscriber(imsi=IMSI)
     hss.database.UpdateObj(SUBSCRIBER, {"enabled": False}, subscriber["subscriber_id"])
     answer = sar(hss, assignment_type)
-    assert answer.result_code == 5003
+    assert (answer.result_code, answer.experimental_result_code) == (5012, None)
+    assert uar(hss).result_code == 5003, "the I-CSCF is told that the user is not authorized"
     assert answer.user_data is None
     assert stored(hss) == (IMS_NOT_REGISTERED, None)
 

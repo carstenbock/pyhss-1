@@ -4071,9 +4071,12 @@ class Diameter:
                 subscriber_enabled = True
             if not subscriber_enabled:
                 self.logTool.log(service='HSS', level='info',
-                                 message="Cx SAR: IMSI " + str(imsi) + " is disabled; rejecting with 5003",
+                                 message="Cx SAR: IMSI " + str(imsi) + " is disabled; rejecting with 5012",
                                  redisClient=self.redisMessaging)
-                avp += self.generate_avp(268, 40, self.int_to_hex(5003, 4))
+                # TS 29.228 clause 6.1.2.1 names no authorization rejection
+                # for the SAR: DIAMETER_UNABLE_TO_COMPLY (was 5003; the UAR
+                # keeps 5003, which clause 6.1.1.1 asks for). volte.io KI-377
+                avp += self.generate_avp(268, 40, self.int_to_hex(5012, 4))
                 response = self.generate_diameter_packet("01", "40", 301, 16777216, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)
                 return response
 
@@ -4379,13 +4382,14 @@ class Diameter:
         self.logTool.log(service='HSS', level='debug', message="Got subscriber data for MAA OK", redisClient=self.redisMessaging)
 
         # An administratively disabled subscriber must not be issued IMS auth
-        # vectors. TS 29.228 defines no experimental code for this condition, so
-        # answer with base Result-Code DIAMETER_AUTHORIZATION_REJECTED (RFC 6733).
+        # vectors. TS 29.228 clause 6.3.1 lists no code for this condition:
+        # "exceptions to the cases specified here" are Result-Code
+        # DIAMETER_UNABLE_TO_COMPLY (was 5003, volte.io KI-377).
         if not subscriber_details.get('enabled', True):
             self.logTool.log(service='HSS', level='info',
-                             message="Cx MAR: IMSI " + str(imsi) + " is disabled; rejecting with 5003",
+                             message="Cx MAR: IMSI " + str(imsi) + " is disabled; rejecting with 5012",
                              redisClient=self.redisMessaging)
-            avp += self.generate_avp(268, 40, self.int_to_hex(5003, 4))
+            avp += self.generate_avp(268, 40, self.int_to_hex(5012, 4))
             response = self.generate_diameter_packet("01", "40", 303, 16777216, packet_vars['hop-by-hop-identifier'], packet_vars['end-to-end-identifier'], avp)
             return response
 

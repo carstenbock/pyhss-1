@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cx MAR and Cx SAR for a disabled subscriber are answered with Result-Code
+  `DIAMETER_UNABLE_TO_COMPLY` (5012) instead of 5003: TS 29.228 clauses
+  6.3.1 and 6.1.2.1 name no authorization rejection. The UAR keeps
+  `DIAMETER_AUTHORIZATION_REJECTED` (5003), as clause 6.1.1.1 asks
+  (volte.io KI-377).
 - SWx MAR, and a registering SWx SAR, for a disabled subscriber are answered
   with Result-Code `DIAMETER_UNABLE_TO_COMPLY` (5012) instead of 5003:
   TS 29.273 clause 8.1.2.1.2 asks for 5012 for every case it does not list.
