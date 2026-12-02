@@ -66,6 +66,9 @@ def test_registered_ue_is_deregistered_at_its_scscf(hss):
     assert any(MSISDN in identity for identity in avps["publicIdentities"])
     # The trace must not call a lost bearer an administrative deregistration.
     assert avps["reasonInfo"] == Diameter.RTR_REASON_IMS_SESSION_ENDED
+    # The UE vanished without fault and may register again: not
+    # PERMANENT_TERMINATION (0), which watchers are told as "rejected" (KI-372).
+    assert avps["reasonCode"] == 2  # SERVER_CHANGE
     assert hss.database.Get_IMS_Subscriber(imsi=IMSI)["scscf"] is None
 
 

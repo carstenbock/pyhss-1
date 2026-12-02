@@ -238,6 +238,25 @@ def test_teardown_uses_relayed_scscf_when_the_node_copy_lacks_it():
     assert [(sent[0], sent[2]["destinationHost"]) for sent in node.sent] == [("RTR", SCSCF_POD)]
 
 
+def test_the_rtr_reason_tells_a_deregistration_from_a_removed_subscription():
+    """KI-372: PERMANENT_TERMINATION tells the S-CSCF that the user may not
+    come back (TS 29.228 6.1.3.1). An operator deregistration (the UE is to
+    register again, like Reattach-Required in the CLR) must not say that; a
+    subscriber delete or barring must keep saying it."""
+    def reason_code(**kwargs):
+        node = FakeCxDiameter(connected_peers=[SCSCF_POD])
+        teardown_subscriber(node, FakeReplica(ims_subscriber=IMS_SUBSCRIBER), IMSI, domains=["ims"],
+                            clear_serving_state=False, **kwargs)
+        (request_type, _, sent), = node.sent
+        assert request_type == "RTR"
+        # No reasonCode leaves the request's own default, PERMANENT_TERMINATION (0).
+        return sent.get("reasonCode", 0)
+
+    assert reason_code(immediate_reattach=True) == 2    # SERVER_CHANGE
+    assert reason_code(immediate_reattach=False) == 0   # PERMANENT_TERMINATION
+    assert reason_code() == 0
+
+
 def test_teardown_without_relayed_state_cannot_address_the_rtr():
     # The failure the relayed state fixes: from its own copy alone the node
     # does not know an S-CSCF and sends nothing.

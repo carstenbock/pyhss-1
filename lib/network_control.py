@@ -303,6 +303,14 @@ def purge_subscriber_state_and_relay(diameter_client, relay, subscriber_ids=(), 
     relay("/geored/purge_subscriber_state", payload)
 
 
+# Reason-Code of the Cx Deregistration-Reason (TS 29.229 6.3.17).
+# PERMANENT_TERMINATION says that no S-CSCF may be assigned any more; an
+# operator deregistration keeps the subscription, and SERVER_CHANGE is the
+# code whose text has the user asked to register again (TS 29.228 6.1.3.1).
+CX_REASON_PERMANENT_TERMINATION = 0
+CX_REASON_SERVER_CHANGE = 2
+
+
 def _send_cx_rtr(
     diameter_client,
     ims_subscriber_info: dict,
@@ -312,6 +320,7 @@ def _send_cx_rtr(
     log_tool=None,
     redis_messaging=None,
     reason_info: Optional[str] = None,
+    reason_code: Optional[int] = None,
 ) -> bool:
     serving_scscf_realm = ims_subscriber_info.get("scscf_realm")
     serving_scscf_peer = scscf_diameter_destination(ims_subscriber_info)
@@ -342,6 +351,7 @@ def _send_cx_rtr(
             # Reason-Info (TS 29.229 6.3.18) is free text for the trace; the
             # request's own default names an administrative deregistration.
             **({"reasonInfo": reason_info} if reason_info else {}),
+            **({"reasonCode": reason_code} if reason_code is not None else {}),
         )
     except Exception as exc:
         msg = f"Cx RTR to serving S-CSCF failed for IMSI {imsi}: {exc}"
@@ -654,6 +664,9 @@ def teardown_subscriber(
             warnings,
             log_tool,
             redis_messaging,
+            # The same distinction as Reattach-Required in the CLR (KI-372):
+            # the subscriber keeps the subscription and is to come back.
+            reason_code=CX_REASON_SERVER_CHANGE if immediate_reattach else None,
         )
         if clear_serving_state:
             try:

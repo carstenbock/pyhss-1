@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cx RTR: the Reason-Code tells a deregistration from a removed
+  subscription. An operator deregistration (`/oam/deregister`, the bulk
+  deregistration) and the end of the IMS bearer session send SERVER_CHANGE
+  (2), on which the S-CSCF has the user register again; a subscriber delete
+  or barring keeps PERMANENT_TERMINATION (0). Before, every RTR said
+  PERMANENT_TERMINATION (TS 29.228 6.1.3.1, volte.io KI-372).
 - Database schema version 9: `auc.auth_backend` and `auc.auc_reference`;
   `auc.ki` and `auc.opc` allow NULL (not on an upgraded SQLite database,
   which cannot alter a column).

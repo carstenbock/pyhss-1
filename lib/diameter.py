@@ -2089,7 +2089,7 @@ class Diameter:
         self.logTool.log(service='HSS', level='warning', message=f"[diameter.py] [sendCancelLocationOnMmeChange] MME for {imsi} changed from {oldMme} to {newMme}, but no CLR could be sent to {oldMmePeer or oldMme}", redisClient=self.redisMessaging)
         return False
 
-    def deregisterIms(self, imsi=None, msisdn=None, reason_info=None) -> bool:
+    def deregisterIms(self, imsi=None, msisdn=None, reason_info=None, reason_code=None) -> bool:
         """
         Revokes a given UE's IMS registration, and sends a RTR to the SCSCF (if defined).
         Does not revoke the pgw session, or notify the mme.
@@ -2115,7 +2115,8 @@ class Diameter:
 
             warnings = []
             _send_cx_rtr(self, imsSubscriberDetails, imsi, ims_domain_for_imsi(imsi, _home_plmns(self)),
-                         warnings, self.logTool, self.redisMessaging, reason_info=reason_info)
+                         warnings, self.logTool, self.redisMessaging, reason_info=reason_info,
+                         reason_code=reason_code)
             self.database.Update_Serving_CSCF(imsi=imsi, serving_cscf=None)
             return not warnings
         except Exception as e:
@@ -3232,8 +3233,13 @@ class Diameter:
         de-registration of TS 29.228 6.1.3 (Cx RTR, handled by the S-CSCF as in
         TS 24.229 5.4.1.5), which also ends the reg-event subscriptions.
         A subscriber who de-registered first has no S-CSCF on record, and
-        nothing is sent."""
-        if not self.deregisterIms(imsi=imsi, reason_info=self.RTR_REASON_IMS_SESSION_ENDED):
+        nothing is sent. The subscription stays and the UE is welcome back,
+        so the Reason-Code is SERVER_CHANGE as for an operator deregistration,
+        which the S-CSCF reports to reg-event watchers as "deactivated"
+        (helm KI-372)."""
+        from network_control import CX_REASON_SERVER_CHANGE
+        if not self.deregisterIms(imsi=imsi, reason_info=self.RTR_REASON_IMS_SESSION_ENDED,
+                                  reason_code=CX_REASON_SERVER_CHANGE):
             # No RTR went out (no IMS subscriber, or no reachable S-CSCF): the
             # record is cleared all the same, as before.
             self.database.Update_Serving_CSCF(imsi=imsi, serving_cscf=None)
