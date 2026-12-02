@@ -4463,9 +4463,12 @@ class Diameter:
         TS 29.272 section 7.4.4.1) on S6a and SWx. TS 29.229 has no such code,
         so Cx answers DIAMETER_TOO_BUSY (3004, RFC 6733 section 7.1.3) and the
         S-CSCF may try again.
-        SPEC-DEVIATION: TS 29.273 section 8.2.3 -- 4181 is defined in TS 29.272
-        for S6a; its use on SWx is not confirmed by TS 29.273. A transient
-        failure lets the AAA server tell an AuC outage from a rejected user.
+        SPEC-DEVIATION: TS 29.273 clause 8.1.2.1.2 -- an error of the SWx
+        authentication procedure that the clause does not list shall be
+        answered with Result-Code DIAMETER_UNABLE_TO_COMPLY (5012), and clause
+        10.4.1 defines no transient codes for SWx (checked in V18.6.0). The
+        HSS sends 4181 of TS 29.272 instead, so that the AAA server can tell
+        an AuC outage from a rejected user (volte.io KI-373).
         """
         avp = self.generate_avp(263, 40, self.get_avp_data(avps, 263)[0])                                #Session-ID
         avp += self.generate_avp(260, 40, "000001024000000c" + format(int(application_id),"x").zfill(8) + "0000010a4000000c000028af")   #Vendor-Specific-Application-ID
