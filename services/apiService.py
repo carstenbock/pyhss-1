@@ -88,10 +88,12 @@ databaseClient = database.Database(logTool=logTool, redisMessaging=redisMessagin
 
 enumClient = ENUMClient(config=config, log_tool=logTool, redis_messaging=redisMessaging)
 
-# MSISDN inputs must be global E.164 numbers with a leading '+'
-# (RFC 3966 / TS 23.003). They are stored canonically as digits-only;
-# the '+' is re-added when rendering IMS identities (iFC/Sh/ENUM).
-E164_MSISDN_PATTERN = re.compile(r'^\+[1-9][0-9]{6,14}$')
+# MSISDN inputs must be global E.164 numbers (RFC 3966 / TS 23.003). They are
+# stored canonically as digits-only; the '+' is re-added when rendering IMS
+# identities (iFC/Sh/ENUM). The leading '+' is optional on input: the API
+# returns the stored digits-only form, and a record read from it must be
+# accepted when it is written back or created again (volte.io KI-391).
+E164_MSISDN_PATTERN = re.compile(r'^\+?[1-9][0-9]{6,14}$')
 
 
 class InvalidMsisdnError(ValueError):
@@ -100,13 +102,14 @@ class InvalidMsisdnError(ValueError):
 
 
 def normalize_msisdn_input(json_data):
-    """Validate '+E.164' msisdn / msisdn_list inputs and strip the '+' for storage."""
+    """Validate E.164 msisdn / msisdn_list inputs (with or without the
+    leading '+') and strip the '+' for storage."""
     if json_data.get('msisdn') is not None:
         msisdn = str(json_data['msisdn']).strip()
         if not E164_MSISDN_PATTERN.match(msisdn):
             raise InvalidMsisdnError(
-                f"msisdn must be a global E.164 number with leading '+' (e.g. +4915888456043), got '{msisdn}'")
-        json_data['msisdn'] = msisdn[1:]
+                f"msisdn must be a global E.164 number (e.g. +4915888456043; the leading '+' is optional), got '{msisdn}'")
+        json_data['msisdn'] = msisdn.lstrip('+')
     if json_data.get('msisdn_list') is not None:
         normalized = []
         for entry in str(json_data['msisdn_list']).split(','):
@@ -115,8 +118,8 @@ def normalize_msisdn_input(json_data):
                 continue
             if not E164_MSISDN_PATTERN.match(entry):
                 raise InvalidMsisdnError(
-                    f"msisdn_list entries must be global E.164 numbers with leading '+', got '{entry}'")
-            normalized.append(entry[1:])
+                    f"msisdn_list entries must be global E.164 numbers (the leading '+' is optional), got '{entry}'")
+            normalized.append(entry.lstrip('+'))
         json_data['msisdn_list'] = ','.join(normalized)
 
 
@@ -1955,11 +1958,11 @@ class PyHSS_OAM_Bulk_Subscribers(Resource):
                 return {'result': 'Failed', 'reason': f'count exceeds {BULK_SUBSCRIBERS_MAX} per request'}, 400
             msisdn_start = str(json_data.get('msisdn_start', '')).strip()
             if not E164_MSISDN_PATTERN.match(msisdn_start):
-                return {'result': 'Failed', 'reason': "msisdn_start must be a global E.164 number with leading '+'"}, 400
+                return {'result': 'Failed', 'reason': "msisdn_start must be a global E.164 number (the leading '+' is optional)"}, 400
             validate_auc(json_data.get('auc') or {})
             data = databaseClient.Bulk_Create_Subscribers(
                 imsi_start=json_data.get('imsi_start', ''),
-                msisdn_start=msisdn_start[1:],
+                msisdn_start=msisdn_start.lstrip('+'),
                 count=count,
                 auc=json_data.get('auc') or {},
                 subscriber=json_data.get('subscriber') or {},

@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The REST API accepts an MSISDN with or without the leading `+` in `msisdn`,
+  `msisdn_list` and `msisdn_start`. It returns the stored digits-only form, and
+  a record read from it was refused with HTTP 400 when it was written back or
+  created again. Numbers that are not global E.164 are refused as before
+  (volte.io KI-391).
 - Diameter service: a request on a connection that is no longer in the peer
   list is answered, and one message that cannot be handled no longer drops the
   whole batch. When a peer connected again while its old connection was still
