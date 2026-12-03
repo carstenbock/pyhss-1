@@ -65,6 +65,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A re-synchronisation of a subscriber with local keys resets the stored SQN
+  only when the AUTS verifies: MAC-S is checked with f1* and an AMF of all
+  zeros (TS 33.102 sections 6.3.3 and 6.3.5). Before, any RAND/AUTS pair in
+  an S6a AIR, Cx MAR or SWx MAR set the SQN of that subscriber. An AUTS that
+  fails is ignored, counted in `auc_resync_rejected_total` and logged; the
+  answer still carries vectors (volte.io KI-362).
 - Cx MAR and Cx SAR for a disabled subscriber are answered with Result-Code
   `DIAMETER_UNABLE_TO_COMPLY` (5012) instead of 5003: TS 29.228 clauses
   6.3.1 and 6.1.2.1 name no authorization rejection. The UAR keeps

@@ -483,3 +483,53 @@ def test_cx_mar_for_a_disabled_subscriber_is_unable_to_comply(hss):
     _, avps = mar(hss, IMSI_EXTERNAL, 16777216, "Digest-AKAv1-MD5")
     assert result_code(hss, avps) == 5012 and experimental_result(hss, avps) is None
     assert not [avp for avp in avps if avp["avp_code"] == 612]
+
+
+# --- local re-synchronisation: TS 33.102 section 6.3.5 (KI-362) -----------------
+
+def stored_sqn(hss, auc_id=2):
+    return hss.database.GetObj(AUC, auc_id)["sqn"]
+
+
+def test_local_resync_with_a_valid_auts_moves_the_sqn(hss):
+    _, avps = air(hss, IMSI_LOCAL)
+    first = eutran_vectors(hss, avps)[0]
+    sqn_ms = 5000 << 5
+    _, avps = air(hss, IMSI_LOCAL, resync=first["rand"] + auts_for(first["rand"], sqn_ms))
+    assert result_code(hss, avps) == 2001
+    assert usim_check(eutran_vectors(hss, avps)[0])["sqn"] > sqn_ms, "the HSS continues above the SQN of the USIM"
+
+
+@pytest.mark.parametrize("interface", ["s6a", "cx", "swx"])
+def test_local_resync_with_a_forged_auts_leaves_the_sqn(hss, interface):
+    # Anybody who can send an AIR or a MAR could set the SQN of a subscriber
+    # with a made-up AUTS: far ahead locks the SIM out of the range the USIM
+    # accepts, back allows the replay of old vectors. Only an AUTS made with
+    # the subscriber key may reset it. The answer still carries vectors.
+    _, avps = air(hss, IMSI_LOCAL)
+    first = eutran_vectors(hss, avps)[0]
+    before = stored_sqn(hss)
+    forged = Milenage(b"\x00\x00").generate_auts(bytes(16), OPC, bytes.fromhex(first["rand"]), 9000 << 5).hex()
+    if interface == "s6a":
+        _, avps = air(hss, IMSI_LOCAL, resync=first["rand"] + forged)
+        fresh = usim_check(eutran_vectors(hss, avps)[0])
+    else:
+        application = 16777216 if interface == "cx" else 16777265
+        _, avps = mar(hss, IMSI_LOCAL, application, "Digest-AKAv1-MD5" if interface == "cx" else "EAP-AKA",
+                      resync=first["rand"] + forged)
+        fresh = usim_check(sip_vector(hss, avps))
+    assert result_code(hss, avps) == 2001, "vectors are sent whether or not the SQN was reset (step 6)"
+    assert fresh["sqn"] < 9000 << 5 and stored_sqn(hss) < 9000 << 5
+    assert stored_sqn(hss) >= before
+
+
+def test_local_resync_checks_mac_s_with_an_amf_of_zeros(hss):
+    # TS 33.102 section 6.3.3: the USIM computes MAC-S with AMF 0000, so the
+    # check must not use the AMF of the subscriber (8000 here).
+    _, avps = air(hss, IMSI_LOCAL)
+    first = eutran_vectors(hss, avps)[0]
+    with_subscriber_amf = Milenage(AMF).generate_auts(KI, OPC, bytes.fromhex(first["rand"]), 7000 << 5).hex()
+    air(hss, IMSI_LOCAL, resync=first["rand"] + with_subscriber_amf)
+    assert stored_sqn(hss) < 7000 << 5
+    air(hss, IMSI_LOCAL, resync=first["rand"] + "00" * 3)        # truncated AUTS: ignored, no exception
+    assert stored_sqn(hss) < 7000 << 5

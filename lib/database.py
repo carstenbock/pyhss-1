@@ -18,6 +18,7 @@ import datetime, time
 from datetime import timezone
 import re
 import binascii
+import hmac
 import uuid
 import socket
 import pprint
@@ -1918,8 +1919,25 @@ class Database:
 
         elif action == "sqn_resync":
             self.logTool.log(service='Database', level='debug', message="Resync SQN", redisClient=self.redisMessaging)
-            rand = kwargs['rand']       
-            sqn, mac_s = S6a_crypt.generate_resync_s6a(key_data['ki'], key_data['opc'], key_data['amf'], kwargs['auts'], rand)
+            # TS 33.102 section 6.3.5, steps 4 and 5: SQN_HE is reset to SQN_MS
+            # only when AUTS verifies. MAC-S is f1* over SQN_MS, RAND and an
+            # AMF of all zeros (section 6.3.3), not the AMF of the subscriber.
+            # An AUTS that fails leaves the SQN alone; the caller still
+            # answers with vectors (step 6). Without the check any RAND/AUTS
+            # pair in an AIR or MAR set the SQN of the subscriber (KI-362).
+            try:
+                auts_bytes = binascii.unhexlify(str(kwargs['auts']))
+                if len(auts_bytes) != 14:
+                    raise ValueError("AUTS has " + str(len(auts_bytes)) + " bytes, not 14")
+                sqn, mac_s = S6a_crypt.generate_resync_s6a(key_data['ki'], key_data['opc'], "0000", str(kwargs['auts']), kwargs['rand'])
+                verified = hmac.compare_digest(bytes(mac_s), auts_bytes[6:])
+            except Exception as error:
+                self.logTool.log(service='Database', level='warning', message="Resync for auc_id " + str(auc_id) + " ignored, AUTS cannot be evaluated: " + str(error), redisClient=self.redisMessaging)
+                verified = False
+            if not verified:
+                self.logTool.log(service='Database', level='warning', message="Resync for auc_id " + str(auc_id) + " ignored: MAC-S of the AUTS does not verify, the SQN stays at " + str(key_data['sqn']), redisClient=self.redisMessaging)
+                self._auc_metric("auc_resync_rejected_total", "counter", "inc", 1, {}, "Re-synchronisations ignored because the AUTS did not verify (MAC-S)")
+                return
             self.logTool.log(service='Database', level='debug', message="SQN from resync: " + str(sqn) + " SQN in DB is "  + str(key_data['sqn']) + "(Difference of " + str(int(sqn) - int(key_data['sqn'])) + ")", redisClient=self.redisMessaging)
             self.Update_AuC(auc_id, sqn=sqn+100)
             return
