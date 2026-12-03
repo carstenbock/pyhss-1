@@ -65,6 +65,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Diameter service: a request on a connection that is no longer in the peer
+  list is answered, and one message that cannot be handled no longer drops the
+  whole batch. When a peer connected again while its old connection was still
+  open, the old one was removed from the list as a duplicate, but the peer
+  kept using it; reading its entry raised, and the exception dropped every
+  request in that batch, also those of other peers. A DRA that got no answer
+  connected again and made the next duplicate (volte.io KI-388).
+
 - A re-synchronisation of a subscriber with local keys resets the stored SQN
   only when the AUTS verifies: MAC-S is checked with f1* and an AMF of all
   zeros (TS 33.102 sections 6.3.3 and 6.3.5). Before, any RAND/AUTS pair in

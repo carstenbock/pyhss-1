@@ -350,8 +350,25 @@ class DiameterService:
                     pendingList.append(self.sharedQueue.get_nowait())
 
                 for inboundData in pendingList:
-                    if len(self.activePeers.get(f'{inboundData.SenderIp}-{inboundData.SenderPort}', {}).Metadata) == 0:
-                        if not await(self.validateDiameterInbound(inboundData.SenderIp, inboundData.SenderPort, inboundData.InboundHex)):
+                    # A connection without an entry in activePeers is one that
+                    # handleActiveDiameterPeers() pruned as the older duplicate of
+                    # a peer that connected again. Its socket is still open and the
+                    # peer keeps using it, so its requests are answered: it was
+                    # validated when it was added. Reading .Metadata from the
+                    # missing entry raised instead, and the exception dropped the
+                    # whole batch, with the requests of every other peer in it
+                    # (helm KI-388: a DRA that got no answer connected again, which
+                    # made the next duplicate).
+                    peer = self.activePeers.get(f'{inboundData.SenderIp}-{inboundData.SenderPort}')
+                    if peer is not None and len(peer.Metadata) == 0:
+                        try:
+                            valid = await(self.validateDiameterInbound(inboundData.SenderIp, inboundData.SenderPort, inboundData.InboundHex))
+                        except Exception as e:
+                            # One message that cannot be validated must not take
+                            # the rest of the batch with it.
+                            await(self.logTool.logAsync(service='Diameter', level='warning', message=f"[Diameter] [inboundDataWorker] [{coroutineUuid}] Validation failed, discarding data: {e}"))
+                            continue
+                        if not valid:
                             await(self.logTool.logAsync(service='Diameter', level='warning', message=f"[Diameter] [inboundDataWorker] [{coroutineUuid}] Invalid Diameter Inbound, discarding data."))
                             continue
                         else:
@@ -451,8 +468,12 @@ class DiameterService:
       
             writer.close()
             await(writer.wait_closed())
-            self.activePeers[f"{clientAddress}-{clientPort}"].update(LastDisconnectTimestamp=datetime.now(get_localzone()).isoformat('T'),
-                                                                     Connected=False)
+            # The entry may be gone: a duplicate connection is pruned while its
+            # socket is still open (helm KI-388).
+            closedPeer = self.activePeers.get(f"{clientAddress}-{clientPort}")
+            if closedPeer is not None:
+                closedPeer.update(LastDisconnectTimestamp=datetime.now(get_localzone()).isoformat('T'),
+                                  Connected=False)
             
             await(self.logTool.logAsync(service='Diameter', level='info', message=f"[Diameter] [handleConnection] [{coroutineUuid}] Connection closed for {clientAddress} on port {clientPort}."))
             await(self.logActivePeers())
