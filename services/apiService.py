@@ -352,6 +352,7 @@ TFT = database.TFT
 CHARGING_RULE = database.CHARGING_RULE
 EIR = database.EIR
 IMSI_IMEI_HISTORY = database.IMSI_IMEI_HISTORY
+EIR_TAC = database.EIR_TAC
 SUBSCRIBER_ATTRIBUTES = database.SUBSCRIBER_ATTRIBUTES
 OPERATION_LOG = database.OPERATION_LOG_BASE
 SUBSCRIBER_ROUTING = database.SUBSCRIBER_ROUTING
@@ -1699,6 +1700,37 @@ class PyHSS_EIR_TAC(Resource):
         try:
             data = databaseClient.getTacDataFromImei(imei=imei)
             return (data), 200
+        except Exception as E:
+            print(E)
+            return handle_exception(E)
+
+@ns_eir.route('/tac/list')
+class PyHSS_EIR_TAC_List(Resource):
+    @ns_eir.expect(paginatorParser)
+    def get(self):
+        '''Get the learned TAC database (volte.io ADR-0074)'''
+        try:
+            args = paginatorParser.parse_args()
+            data = databaseClient.getAllPaginated(EIR_TAC, args['page'], args['page_size'])
+            return (data), 200
+        except Exception as E:
+            print(E)
+            return handle_exception(E)
+
+@ns_eir.route('/tac/observations')
+class PyHSS_EIR_TAC_Observations(Resource):
+    def put(self):
+        '''Add observed devices to the learned TAC database (volte.io ADR-0074).
+        Body: {"observations": [{"imei" or "tac", "source": "entitlement" with
+        "vendor" and "model", or "user-agent" with "user_agent"}]}'''
+        try:
+            body = request.get_json(force=True)
+            observations = body.get("observations") if isinstance(body, dict) else None
+            if not isinstance(observations, list):
+                return {"Result": "Failed", "Reason": "observations must be a list"}, 400
+            if len(observations) > 5000:
+                return {"Result": "Failed", "Reason": "at most 5000 observations per request"}, 400
+            return databaseClient.Store_TAC_Observations(observations), 200
         except Exception as E:
             print(E)
             return handle_exception(E)

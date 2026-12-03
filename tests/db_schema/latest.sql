@@ -95,6 +95,20 @@ CREATE TABLE eir_history (
 	PRIMARY KEY (imsi_imei_history_id),
 	UNIQUE (imsi_imei)
 );
+CREATE TABLE eir_tac (
+	eir_tac_id INTEGER NOT NULL,
+	first_seen_timestamp DATETIME,
+	last_modified VARCHAR(100),
+	last_seen_timestamp DATETIME,
+	model VARCHAR(100),
+	observations INTEGER,
+	source VARCHAR(16),
+	tac VARCHAR(8) NOT NULL,
+	user_agent VARCHAR(255),
+	vendor VARCHAR(100),
+	PRIMARY KEY (eir_tac_id),
+	UNIQUE (tac)
+);
 CREATE TABLE emergency_subscriber (
 	access_network_charging_address VARCHAR(512),
 	access_network_gateway_address VARCHAR(512),

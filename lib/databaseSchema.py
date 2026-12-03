@@ -9,7 +9,7 @@ from sqlalchemy_utils import create_database, database_exists
 
 
 class DatabaseSchema:
-    latest = 9
+    latest = 10
 
     def __init__(self, logTool, base, engine: Engine, main_service: bool):
         self.logTool = logTool
@@ -390,6 +390,15 @@ class DatabaseSchema:
         self.redact_auc_keys_in_operation_log()
         self.set_version(9)
 
+    def upgrade_add_eir_tac(self):
+        if self.get_version() >= 10:
+            return
+        self.upgrade_msg(10)
+        # Learned TAC database of the EIR (volte.io ADR-0074).
+        if not self.table_exists("eir_tac"):
+            self.base.metadata.tables["eir_tac"].create(bind=self.engine)
+        self.set_version(10)
+
     def upgrade_all(self):
         self.upgrade_from_20240603_release_1_0_1()
         self.upgrade_add_ifc_template()
@@ -400,3 +409,4 @@ class DatabaseSchema:
         self.upgrade_add_scscf_restoration_info()
         self.upgrade_add_ifc_template_foreign_keys()
         self.upgrade_add_external_auc()
+        self.upgrade_add_eir_tac()

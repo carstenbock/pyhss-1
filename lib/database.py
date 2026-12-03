@@ -24,6 +24,7 @@ import socket
 import pprint
 import S6a_crypt
 import external_auc
+import tac_database
 from databaseSchema import DatabaseSchema
 from baseModels import SubscriberInfo, LocationInfo2G
 from gsup.protocol.ipa_peer import IPAPeerRole
@@ -327,6 +328,21 @@ class IMSI_IMEI_HISTORY(Base):
     last_modified = Column(String(100), default=datetime.datetime.now(tz=timezone.utc), doc='Timestamp of last modification')
     operation_logs = relationship("IMSI_IMEI_HISTORY_OPERATION_LOG", back_populates="eir_history")
 
+class EIR_TAC(Base):
+    # Learned TAC database (volte.io ADR-0074): what the platform's own devices
+    # said about themselves. No IMEI serial number and no subscriber identity.
+    __tablename__ = 'eir_tac'
+    eir_tac_id = Column(Integer, primary_key = True, doc='Unique ID of EIR_TAC entry')
+    tac = Column(String(8), unique=True, nullable=False, doc='Type Allocation Code, the first 8 digits of the IMEI')
+    vendor = Column(String(100), doc='Vendor of the device')
+    model = Column(String(100), doc='Model of the device')
+    source = Column(String(16), doc='Where vendor and model come from: entitlement (named by the device) or user-agent (derived)')
+    user_agent = Column(String(255), doc='Last SIP User-Agent seen with this TAC')
+    first_seen_timestamp = Column(DateTime, doc='Timestamp of the first observation')
+    last_seen_timestamp = Column(DateTime, doc='Timestamp of the last observation')
+    observations = Column(Integer, default=0, doc='Number of observations')
+    last_modified = Column(String(100), default=datetime.datetime.now(tz=timezone.utc), doc='Timestamp of last modification')
+
 class SUBSCRIBER_ATTRIBUTES(Base):
     __tablename__ = 'subscriber_attributes'
     subscriber_attributes_id = Column(Integer, primary_key = True, doc='Unique ID of Attribute')
@@ -518,8 +534,8 @@ class Database:
                 name = result[1].lstrip()
                 model = result[2].lstrip()
                 count += 1
+                tacList['tacList'].append({str(tacPrefix): {'name': name, 'model': model}})
 
-            tacList['tacList'].append({str(tacPrefix): {'name': name, 'model': model}})
             self.redisMessaging.setValue(key="tacDatabase", value=json.dumps(tacList), usePrefix=True, prefixHostname=self.hostname, prefixServiceName='database')
             self.tacData = tacList
             self.logTool.log(service='Database', level='info', message=f"Loaded {count} IMEI TAC entries into Redis", redisClient=self.redisMessaging)
@@ -3282,4 +3298,62 @@ class Database:
         except:
             self.logTool.log(service='Database', level='debug', message="Failed to match on 8 digit IMEI", redisClient=self.redisMessaging)
 
+        learned = self.Get_Learned_TAC(imei)
+        if learned:
+            return learned
+
         raise ValueError("No matching TAC in IMEI Database")
+
+    def Get_Learned_TAC(self, imei) -> dict:
+        """Device of an IMEI from the learned TAC table (volte.io ADR-0074), in
+        the form of getTacDataFromImei plus the source; {} when unknown."""
+        tac = tac_database.tac_of(imei)
+        if not tac:
+            return {}
+        Session = sessionmaker(bind = self.engine)
+        session = Session()
+        try:
+            row = session.query(EIR_TAC).filter_by(tac=tac).first()
+            if row is None or not (row.vendor or row.model or row.user_agent):
+                return {}
+            return {'tacPrefix': row.tac, 'name': row.vendor or '', 'model': row.model or '',
+                    'source': row.source, 'user_agent': row.user_agent or ''}
+        finally:
+            self.safe_close(session)
+
+    def Store_TAC_Observations(self, observations) -> dict:
+        """Add observations of devices to the learned TAC table. Returns how
+        many rows were created, updated and how many observations were of no use."""
+        result = {'created': 0, 'updated': 0, 'ignored': 0}
+        Session = sessionmaker(bind = self.engine)
+        session = Session()
+        try:
+            now = datetime.datetime.now(tz=timezone.utc)
+            rows = {}
+            for observation in observations:
+                new = tac_database.normalise(observation) if isinstance(observation, dict) else None
+                if new is None:
+                    result['ignored'] += 1
+                    continue
+                row = rows.get(new['tac']) or session.query(EIR_TAC).filter_by(tac=new['tac']).first()
+                if row is None:
+                    row = EIR_TAC(tac=new['tac'], first_seen_timestamp=now, observations=0)
+                    session.add(row)
+                    result['created'] += 1
+                elif new['tac'] not in rows:
+                    result['updated'] += 1
+                rows[new['tac']] = row
+                if tac_database.replaces(row.source, bool(row.vendor or row.model), new):
+                    row.vendor, row.model, row.source = new['vendor'], new['model'], new['source']
+                if new['user_agent']:
+                    row.user_agent = new['user_agent']
+                row.last_seen_timestamp = now
+                row.observations = (row.observations or 0) + 1
+                row.last_modified = str(now)
+            session.commit()
+            return result
+        except Exception:
+            self.safe_rollback(session)
+            raise
+        finally:
+            self.safe_close(session)

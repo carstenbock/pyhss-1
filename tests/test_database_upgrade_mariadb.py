@@ -149,6 +149,7 @@ def test_mariadb_upgrade_clears_dangling_ifc_template_ids(run_mariadbd, monkeypa
         before_upgrade_8.setattr(DatabaseSchema, "latest", 7)
         before_upgrade_8.setattr(DatabaseSchema, "upgrade_add_ifc_template_foreign_keys", lambda self: None)
         before_upgrade_8.setattr(DatabaseSchema, "upgrade_add_external_auc", lambda self: None)
+        before_upgrade_8.setattr(DatabaseSchema, "upgrade_add_eir_tac", lambda self: None)
         db = Database(LogTool(config), main_service=True)
         with db.engine.connect() as conn:
             conn.execute(sqlalchemy.text(
